@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "370780120390",
+    "project_id": "sportmatch-umt",
+    "storage_bucket": "sportmatch-umt.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:370780120390:android:f831ee932df2648b7a7147",
+        "android_client_info": {
+          "package_name": "com.example.sportmatch_umt"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCd-Y1WiyOlTVX5zJF8i0vgTt8dHnJM2js"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

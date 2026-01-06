@@ -2,7 +2,10 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:url_launcher/url_launcher.dart'; 
 import 'match_model.dart';
+import 'user_profile_view.dart'; 
+import 'fancy_route.dart';       
 
 class MatchDetailsScreen extends StatefulWidget {
   final MatchModel match;
@@ -37,20 +40,87 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
     super.dispose();
   }
 
-  // --- UPDATED HELPER: Accepts Overrides for Name/Photo ---
+  // Basic Date Parser (Same as home screen)
+  DateTime? _parseMatchDate(String dateStr) {
+    try {
+      List<String> mainParts = dateStr.split(',');
+      if (mainParts.length < 2) return null;
+
+      String datePart = mainParts[0].trim(); 
+      String timePart = mainParts[1].trim(); 
+
+      List<String> dateComponents = datePart.split(' ');
+      String monthName = dateComponents[0];
+      int day = int.parse(dateComponents[1]);
+      
+      Map<String, int> months = {
+        "January": 1, "February": 2, "March": 3, "April": 4, "May": 5, "June": 6,
+        "July": 7, "August": 8, "September": 9, "October": 10, "November": 11, "December": 12
+      };
+      
+      int month = months[monthName] ?? 1;
+      int year = DateTime.now().year; 
+
+      int hour = 0;
+      int minute = 0;
+
+      if (timePart.contains("AM") || timePart.contains("PM")) {
+        bool isPM = timePart.contains("PM");
+        String cleanTime = timePart.replaceAll(RegExp(r'[A-Z]'), '').trim(); 
+        List<String> timeSplit = cleanTime.split(':');
+        hour = int.parse(timeSplit[0]);
+        minute = int.parse(timeSplit[1]);
+
+        if (isPM && hour != 12) hour += 12;
+        if (!isPM && hour == 12) hour = 0; 
+      } else {
+        List<String> timeSplit = timePart.split(':');
+        hour = int.parse(timeSplit[0]);
+        minute = int.parse(timeSplit[1]);
+      }
+      
+      return DateTime(year, month, day, hour, minute);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // --- MAP LAUNCHER (Updated) ---
+  Future<void> _launchMaps() async {
+    Uri googleMapsUrl;
+
+    // Option A: GPS (New Matches)
+    if (match.latitude != null && match.longitude != null) {
+      googleMapsUrl = Uri.parse("https://www.google.com/maps/search/?api=1&query=${match.latitude},${match.longitude}");
+    } 
+    // Option B: Text (Old Matches)
+    else {
+      googleMapsUrl = Uri.parse("https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(match.venue)}");
+    }
+    
+    try {
+      if (await canLaunchUrl(googleMapsUrl)) {
+        await launchUrl(googleMapsUrl, mode: LaunchMode.externalApplication);
+      } else {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Could not open Maps"), backgroundColor: Colors.red));
+      }
+    } catch (e) {
+      debugPrint("Map Error: $e");
+    }
+  }
+
   Future<void> _addToNotificationsCollection({
     required String recipientId,
     required String action, 
     required String type,   
     String? customTarget,
-    String? overrideName,  // <--- NEW: To send "Futsal" instead of User Name
-    String? overridePhoto, // <--- NEW: To send Ball Icon instead of User Photo
+    String? overrideName,  
+    String? overridePhoto, 
   }) async {
     if (recipientId == _currentUserId) return;
 
     try {
       DocumentSnapshot userDoc = await FirebaseFirestore.instance.collection('users').doc(_currentUserId).get();
-      // Use override if provided, otherwise use current user data
       String nameToSend = overrideName ?? (userDoc.exists ? (userDoc['name'] ?? 'Someone') : 'Someone');
       String? photoToSend = overridePhoto ?? (userDoc.exists ? userDoc['photoUrl'] : null);
 
@@ -70,7 +140,6 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
     }
   }
 
-  // --- JOIN LOGIC ---
   Future<void> _joinMatch() async {
     if (_currentUserId.isEmpty) return;
     setState(() => _isLoading = true);
@@ -95,29 +164,27 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
         });
       });
 
-      // 1. Notify Host: "User Joined" (Standard)
       await _addToNotificationsCollection(
         recipientId: match.hostId, 
         action: 'joined your', 
         type: 'join'
       );
 
-      // 2. CHECK IF MATCH IS FULL
       if (match.currentPlayers + 1 == match.totalSlots) {
-        // --- FIXED: Send Sport Name & Icon instead of User Data ---
         await _addToNotificationsCollection(
           recipientId: match.hostId, 
           action: 'is now', 
           customTarget: 'Full! 🏆', 
           type: 'full',
-          overrideName: match.sport,                // e.g., "Futsal"
-          overridePhoto: _getSportAsset(match.sport) // e.g., "assets/images/football.png"
+          overrideName: match.sport,                
+          overridePhoto: _getSportAsset(match.sport) 
         );
       }
 
       setState(() {
         match = MatchModel(
           id: match.id, sport: match.sport, title: match.title, time: match.time, venue: match.venue,
+          address: match.address, latitude: match.latitude, longitude: match.longitude,
           currentPlayers: match.currentPlayers + 1, totalSlots: match.totalSlots, notes: match.notes,
           hostId: match.hostId, joinedUserIds: [...match.joinedUserIds, _currentUserId],
         );
@@ -130,7 +197,6 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
     }
   }
 
-  // --- LEAVE OR DELETE LOGIC ---
   Future<void> _leaveOrDeleteMatch() async {
     bool isHost = match.hostId == _currentUserId;
     String action = isHost ? "Delete" : "Leave";
@@ -158,7 +224,6 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
 
     try {
       if (isHost) {
-        // HOST DELETING
         List<String> playersToNotify = List.from(match.joinedUserIds);
         playersToNotify.remove(_currentUserId); 
 
@@ -177,7 +242,6 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
         }
 
       } else {
-        // GUEST LEAVING
         await FirebaseFirestore.instance.collection('matches').doc(match.id).update({
           'currentPlayers': FieldValue.increment(-1),
           'joinedUserIds': FieldValue.arrayRemove([_currentUserId]),
@@ -193,6 +257,7 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
           List<String> newIds = List.from(match.joinedUserIds)..remove(_currentUserId);
           match = MatchModel(
             id: match.id, sport: match.sport, title: match.title, time: match.time, venue: match.venue,
+            address: match.address, latitude: match.latitude, longitude: match.longitude,
             currentPlayers: match.currentPlayers - 1, totalSlots: match.totalSlots, notes: match.notes,
             hostId: match.hostId, joinedUserIds: newIds,
           );
@@ -227,11 +292,18 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
     bool isJoined = match.joinedUserIds.contains(_currentUserId);
     bool isFull = match.currentPlayers >= match.totalSlots;
 
+    DateTime? matchDate = _parseMatchDate(match.time);
+    bool isExpired = matchDate != null && matchDate.isBefore(DateTime.now());
+
     String btnText = "Join Now";
     Color btnColor = const Color(0xFF00509D);
     VoidCallback? btnAction = () => _showJoinDialog(); 
 
-    if (isHost) {
+    if (isExpired) {
+      btnText = "Match Ended";
+      btnColor = Colors.grey; 
+      btnAction = null; 
+    } else if (isHost) {
       btnText = "Cancel Event";
       btnColor = Colors.red;
       btnAction = () => _leaveOrDeleteMatch();
@@ -317,7 +389,41 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
                     children: [
                       _buildStatBox(context, Icons.people, "${match.currentPlayers}/${match.totalSlots}", "Players"),
                       const SizedBox(width: 15),
-                      _buildStatBox(context, Icons.location_on, match.venue, "Venue"),
+                      
+                      // --- CLICKABLE VENUE BOX ---
+                      Expanded(
+                        child: InkWell(
+                          onTap: _launchMaps,
+                          borderRadius: BorderRadius.circular(16),
+                          child: Container(
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8F9FE), 
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: const Color(0xFF00C9A7).withOpacity(0.5), width: 1.5),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(Icons.location_on, color: Color(0xFF00C9A7)), 
+                                    const SizedBox(width: 5),
+                                    const Text("Get Directions", style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF00C9A7))),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                // Short Name
+                                Text(match.venue, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: textColor)),
+                                // Long Address (if available)
+                                if (match.address.isNotEmpty)
+                                  Text(match.address, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: subTextColor, fontSize: 11, height: 1.2)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      // ---------------------------
                     ],
                   ),
 
@@ -354,7 +460,7 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
               child: ElevatedButton(
                 onPressed: btnAction, 
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: isFull && !isJoined && !isHost ? Colors.grey : btnColor,
+                  backgroundColor: (isFull && !isJoined && !isHost && !isExpired) ? Colors.grey : btnColor,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   elevation: 8,
                 ),
@@ -372,6 +478,7 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
     );
   }
 
+  // --- PARTICIPANT LIST (Restored) ---
   Widget _buildParticipantsList(BuildContext context) {
     int realUserCount = match.joinedUserIds.length;
     int guestCount = match.currentPlayers - realUserCount;
@@ -398,26 +505,34 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
             itemCount: displayTotal,
             itemBuilder: (context, index) {
               if (index < fetchedCount) {
-                var data = users[index].data() as Map<String, dynamic>;
+                var doc = users[index]; 
+                var data = doc.data() as Map<String, dynamic>;
+                
                 return Padding(
                   padding: const EdgeInsets.only(right: 15),
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 45, height: 45,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: isDark ? Colors.grey[700] : Colors.grey[200],
-                          border: Border.all(color: const Color(0xFF00C9A7), width: 2),
-                          image: (data['photoUrl'] != null && data['photoUrl'] != "")
-                              ? DecorationImage(image: NetworkImage(data['photoUrl']), fit: BoxFit.cover) : null,
+                  child: InkWell(
+                    onTap: () {
+                      Navigator.push(context, FancyRoute(page: UserProfileView(userId: doc.id)));
+                    },
+                    borderRadius: BorderRadius.circular(45), 
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 45, height: 45,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: isDark ? Colors.grey[700] : Colors.grey[200],
+                            border: Border.all(color: const Color(0xFF00C9A7), width: 2),
+                            image: (data['photoUrl'] != null && data['photoUrl'] != "")
+                                ? DecorationImage(image: NetworkImage(data['photoUrl']), fit: BoxFit.cover) : null,
+                          ),
+                          child: (data['photoUrl'] == null || data['photoUrl'] == "") 
+                              ? Center(child: Text(data['name'][0].toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00509D)))) : null,
                         ),
-                        child: (data['photoUrl'] == null || data['photoUrl'] == "") 
-                            ? Center(child: Text(data['name'][0].toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00509D)))) : null,
-                      ),
-                      const SizedBox(height: 5),
-                      Text(data['name'].split(" ")[0], style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: isDark ? Colors.white70 : Colors.black)),
-                    ],
+                        const SizedBox(height: 5),
+                        Text(data['name'].split(" ")[0], style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: isDark ? Colors.white70 : Colors.black)),
+                      ],
+                    ),
                   ),
                 );
               } else {

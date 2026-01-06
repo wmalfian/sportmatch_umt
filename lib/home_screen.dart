@@ -5,7 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'match_model.dart';
 import 'match_card.dart';
 import 'notification_screen.dart'; 
-import 'host_match_sheet.dart'; // Required for the Empty State button
+import 'host_match_sheet.dart'; 
 import 'fancy_route.dart';
 import 'skeleton_match_card.dart'; 
 
@@ -31,14 +31,20 @@ class _HomeScreenState extends State<HomeScreen> {
   String searchQuery = ''; 
   final TextEditingController _searchController = TextEditingController();
 
+  // --- UPDATED: PARSE BOTH DATE AND TIME ---
   DateTime? _parseMatchDate(String dateStr) {
     try {
-      String datePart = dateStr.split(',')[0].trim(); 
-      List<String> parts = datePart.split(' ');
-      if (parts.length < 2) return null;
-      
-      String monthName = parts[0];
-      int day = int.parse(parts[1]);
+      // Input Format: "January 7, 5:41 PM"
+      List<String> mainParts = dateStr.split(',');
+      if (mainParts.length < 2) return null;
+
+      String datePart = mainParts[0].trim(); // "January 7"
+      String timePart = mainParts[1].trim(); // "5:41 PM"
+
+      // 1. Parse Date
+      List<String> dateComponents = datePart.split(' ');
+      String monthName = dateComponents[0];
+      int day = int.parse(dateComponents[1]);
       
       Map<String, int> months = {
         "January": 1, "February": 2, "March": 3, "April": 4, "May": 5, "June": 6,
@@ -47,8 +53,29 @@ class _HomeScreenState extends State<HomeScreen> {
       
       int month = months[monthName] ?? 1;
       int year = DateTime.now().year; 
+
+      // 2. Parse Time (Handle AM/PM and 24h)
+      int hour = 0;
+      int minute = 0;
+
+      if (timePart.contains("AM") || timePart.contains("PM")) {
+        bool isPM = timePart.contains("PM");
+        // Remove text to get "5:41"
+        String cleanTime = timePart.replaceAll(RegExp(r'[A-Z]'), '').trim(); 
+        List<String> timeSplit = cleanTime.split(':');
+        hour = int.parse(timeSplit[0]);
+        minute = int.parse(timeSplit[1]);
+
+        if (isPM && hour != 12) hour += 12;
+        if (!isPM && hour == 12) hour = 0; 
+      } else {
+        // Fallback for 24h format
+        List<String> timeSplit = timePart.split(':');
+        hour = int.parse(timeSplit[0]);
+        minute = int.parse(timeSplit[1]);
+      }
       
-      return DateTime(year, month, day);
+      return DateTime(year, month, day, hour, minute);
     } catch (e) {
       return null;
     }
@@ -64,7 +91,6 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {});
   }
 
-  // --- NAVIGATION TO HOST PAGE ---
   void _navigateToHost() {
     Navigator.push(context, MaterialPageRoute(builder: (context) => const HostMatchScreen()));
   }
@@ -158,7 +184,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
         child: CustomScrollView(
           slivers: [
-            // 1. PINNED APP BAR
             SliverAppBar(
               pinned: true,
               floating: true,
@@ -176,13 +201,11 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               title: Row(
                 children: [
-                  // --- RESTORED: Original Handball Icon ---
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), borderRadius: BorderRadius.circular(8)),
                     child: const Icon(Icons.sports_handball, color: Colors.white, size: 20),
                   ),
-                  // ----------------------------------------
                   const SizedBox(width: 12),
                   const Text("SportMatch UMT", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20)),
                 ],
@@ -237,7 +260,6 @@ class _HomeScreenState extends State<HomeScreen> {
               automaticallyImplyLeading: false, 
             ),
 
-            // 2. SEARCH & FILTER
             SliverToBoxAdapter(
               child: Container(
                 padding: const EdgeInsets.fromLTRB(16, 15, 16, 25),
@@ -360,14 +382,10 @@ class _HomeScreenState extends State<HomeScreen> {
                           _buildSportChip('Badminton', Icons.sports_tennis),
                           _buildSportChip('Basketball', Icons.sports_basketball),
                           _buildSportChip('Ping Pong', Icons.sports_tennis),
-                          
-                          // --- ADDED NEW SPORTS ---
                           _buildSportChip('Rugby', Icons.sports_rugby),
                           _buildSportChip('Chess', Icons.extension),
                           _buildSportChip('Hockey', Icons.sports_hockey),
                           _buildSportChip('Tennis', Icons.sports_tennis),
-                          // ------------------------
-                          
                           _buildSportChip('Others', Icons.sports_handball),
                         ],
                       ),
@@ -377,7 +395,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             
-            // 3. MATCH FEED
             StreamBuilder<QuerySnapshot>(
               stream: FirebaseFirestore.instance.collection('matches').snapshots(),
               builder: (context, snapshot) {
@@ -394,7 +411,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   );
                 }
                 
-                // EMPTY STATE
                 Widget emptyContent = SliverFillRemaining(
                   hasScrollBody: false,
                   child: Center(
@@ -407,17 +423,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(height: 8),
                         Text("Why not create the first one?", style: TextStyle(color: Colors.grey[400], fontSize: 14)),
                         const SizedBox(height: 25),
-                        ElevatedButton.icon(
-                          onPressed: _navigateToHost, 
-                          icon: const Icon(Icons.add, color: Colors.white),
-                          label: const Text("Host a Game", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF00509D),
-                            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-                          ),
-                        ),
-                        const SizedBox(height: 50),
                       ],
                     ),
                   ),
@@ -432,23 +437,33 @@ class _HomeScreenState extends State<HomeScreen> {
                 var displayedMatches = allMatches.where((match) {
                   bool matchesCategory = (selectedCategory == 'All') || (match.sport == selectedCategory);
                   
-                  // --- FIX: UPDATED SEARCH LOGIC ---
                   bool matchesSearch = searchQuery.isEmpty || 
                                      match.title.toLowerCase().contains(searchQuery.toLowerCase()) || 
                                      match.sport.toLowerCase().contains(searchQuery.toLowerCase());
-                  // ---------------------------------
 
                   bool matchesFull = !hideFullGames || (match.currentPlayers < match.totalSlots);
+                  
+                  // --- FIX: EXACT TIME COMPARISON ---
                   bool matchesDate = true;
-                  if (selectedDate != 'Anytime') {
-                    DateTime? matchDate = _parseMatchDate(match.time);
-                    DateTime now = DateTime.now();
+                  DateTime? matchDate = _parseMatchDate(match.time);
+                  
+                  if (matchDate != null) {
+                    final now = DateTime.now();
+                    
+                    // 1. If the exact time (Date + Hour + Min) is BEFORE now, hide it.
+                    if (matchDate.isBefore(now)) {
+                      return false; 
+                    }
+
+                    // 2. Chip Logic (Today vs Tomorrow)
                     if (selectedDate == 'Today') {
                       matchesDate = _isSameDay(matchDate, now);
                     } else if (selectedDate == 'Tomorrow') {
                       matchesDate = _isSameDay(matchDate, now.add(const Duration(days: 1)));
                     }
                   }
+                  // ----------------------------------
+
                   return matchesCategory && matchesSearch && matchesFull && matchesDate;
                 }).toList();
 

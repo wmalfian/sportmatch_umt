@@ -15,7 +15,9 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  
   bool _isLoading = false;
+  bool _isPasswordVisible = false; // 1. Added State Variable
 
   void _handleLogin() async {
     setState(() => _isLoading = true);
@@ -36,7 +38,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white, // Forces white background even in Dark Mode
+      backgroundColor: Colors.white, 
       body: SingleChildScrollView(
         child: Column(
           children: [
@@ -79,11 +81,10 @@ class _LoginScreenState extends State<LoginScreen> {
                 children: [
                   TextField(
                     controller: _emailController,
-                    // --- FIX: FORCE BLACK TEXT ---
                     style: const TextStyle(color: Colors.black), 
                     decoration: InputDecoration(
                       labelText: "Student Email",
-                      labelStyle: TextStyle(color: Colors.grey[600]), // Force label color too
+                      labelStyle: TextStyle(color: Colors.grey[600]), 
                       prefixIcon: const Icon(Icons.email_outlined, color: Color(0xFF00509D)),
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
                       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide(color: Colors.grey.shade200)),
@@ -91,20 +92,36 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                   const SizedBox(height: 20),
+                  
+                  // --- PASSWORD FIELD WITH TOGGLE ---
                   TextField(
                     controller: _passwordController,
-                    obscureText: true,
-                    // --- FIX: FORCE BLACK TEXT ---
+                    obscureText: !_isPasswordVisible, // Toggles based on state
                     style: const TextStyle(color: Colors.black),
                     decoration: InputDecoration(
                       labelText: "Password",
                       labelStyle: TextStyle(color: Colors.grey[600]),
                       prefixIcon: const Icon(Icons.lock_outline, color: Color(0xFF00509D)),
+                      
+                      // Eye Icon Button
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _isPasswordVisible ? Icons.visibility : Icons.visibility_off,
+                          color: Colors.grey,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            _isPasswordVisible = !_isPasswordVisible;
+                          });
+                        },
+                      ),
+                      
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
                       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide(color: Colors.grey.shade200)),
                       filled: true, fillColor: Colors.grey.shade50,
                     ),
                   ),
+                  // ----------------------------------
                   
                   Align(
                     alignment: Alignment.centerRight,
@@ -138,7 +155,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Text("New here? ", style: TextStyle(color: Colors.black)), // Force black
+                      const Text("New here? ", style: TextStyle(color: Colors.black)), 
                       GestureDetector(
                         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const RegisterScreen())),
                         child: const Text("Create Account", style: TextStyle(color: Color(0xFF00509D), fontWeight: FontWeight.bold)),

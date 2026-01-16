@@ -36,27 +36,35 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
     bool serviceEnabled;
     LocationPermission permission;
 
-    serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) return;
+    try {
+      serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return;
 
-    permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-      if (permission == LocationPermission.denied) return;
+      permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) return;
+      }
+
+      if (permission == LocationPermission.deniedForever) return;
+
+      Position position = await Geolocator.getCurrentPosition();
+      _animateCamera(LatLng(position.latitude, position.longitude));
+    } catch (e) {
+      print("Error getting location: $e");
     }
-
-    if (permission == LocationPermission.deniedForever) return;
-
-    Position position = await Geolocator.getCurrentPosition();
-    _animateCamera(LatLng(position.latitude, position.longitude));
   }
 
   // 2. Move Map Camera
   Future<void> _animateCamera(LatLng pos) async {
-    final GoogleMapController controller = await _controller.future;
-    controller.animateCamera(CameraUpdate.newCameraPosition(
-      CameraPosition(target: pos, zoom: 17),
-    ));
+    try {
+      final GoogleMapController controller = await _controller.future;
+      controller.animateCamera(CameraUpdate.newCameraPosition(
+        CameraPosition(target: pos, zoom: 17),
+      ));
+    } catch (e) {
+      print("Error moving camera: $e");
+    }
   }
 
   // 3. Reverse Geocoding (Coords -> Address Name)
@@ -65,27 +73,39 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
       List<Placemark> placemarks = await placemarkFromCoordinates(pos.latitude, pos.longitude);
       if (placemarks.isNotEmpty) {
         Placemark place = placemarks[0];
-        // Construct a readable address 
-        setState(() {
-          _selectedAddress = "${place.name}, ${place.street}, ${place.locality}";
-        });
+        if (mounted) {
+          setState(() {
+            _selectedAddress = "${place.name}, ${place.street}, ${place.locality}";
+          });
+        }
       }
     } catch (e) {
-      setState(() => _selectedAddress = "Unknown Location");
+      if (mounted) setState(() => _selectedAddress = "Unknown Location");
     }
   }
 
   // 4. Handle "Camera Move" (The Dragging Logic)
   void _onCameraMove(CameraPosition position) {
     _currentPosition = position.target;
-    if (!_isMoving) setState(() => _isMoving = true);
+    if (!_isMoving) {
+      if(mounted) setState(() => _isMoving = true);
+    }
     
     // Debounce: Only fetch address when map STOPS moving to save API calls
     if (_debounceTimer?.isActive ?? false) _debounceTimer!.cancel();
     _debounceTimer = Timer(const Duration(milliseconds: 800), () {
-      setState(() => _isMoving = false);
-      _getAddressFromLatLng(_currentPosition);
+      if (mounted) {
+        setState(() => _isMoving = false);
+        _getAddressFromLatLng(_currentPosition);
+      }
     });
+  }
+
+  @override
+  void dispose() {
+    _debounceTimer?.cancel();
+    _searchController.dispose();
+    super.dispose();
   }
 
   @override
@@ -99,7 +119,9 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
           GoogleMap(
             initialCameraPosition: CameraPosition(target: _currentPosition, zoom: 15),
             onMapCreated: (GoogleMapController controller) {
-              _controller.complete(controller);
+              if (!_controller.isCompleted) {
+                _controller.complete(controller);
+              }
             },
             onCameraMove: _onCameraMove,
             myLocationEnabled: true,
@@ -132,15 +154,21 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                 isLatLngRequired: true,
                 getPlaceDetailWithLatLng: (Prediction prediction) {
                   if (prediction.lat != null && prediction.lng != null) {
-                    double lat = double.parse(prediction.lat!);
-                    double lng = double.parse(prediction.lng!);
-                    _animateCamera(LatLng(lat, lng));
-                    setState(() => _selectedAddress = prediction.description ?? "Selected Location");
+                    double? lat = double.tryParse(prediction.lat!);
+                    double? lng = double.tryParse(prediction.lng!);
+                    if (lat != null && lng != null) {
+                      _animateCamera(LatLng(lat, lng));
+                      setState(() => _selectedAddress = prediction.description ?? "Selected Location");
+                    }
                   }
                 },
                 itemClick: (Prediction prediction) {
-                  _searchController.text = prediction.description ?? "";
-                  _searchController.selection = TextSelection.fromPosition(TextPosition(offset: _searchController.text.length));
+                  String text = prediction.description ?? "";
+                  _searchController.text = text;
+                  if (text.isNotEmpty) {
+                    _searchController.selection = TextSelection.fromPosition(
+                        TextPosition(offset: text.length));
+                  }
                 },
               ),
             ),
@@ -161,18 +189,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
             ),
           ),
 
-          // D. "MY LOCATION" BUTTON
-          Positioned(
-            bottom: 120,
-            right: 20,
-            child: FloatingActionButton(
-              backgroundColor: Colors.white,
-              child: const Icon(Icons.my_location, color: Colors.black87),
-              onPressed: _determinePosition,
-            ),
-          ),
-
-          // E. CONFIRM PANEL (Bottom)
+          // E. CONFIRM PANEL (Bottom) - Painted BEFORE FAB
           Positioned(
             bottom: 0,
             left: 0,
@@ -191,7 +208,6 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                   const Text("Select Location", style: TextStyle(color: Colors.grey, fontSize: 12, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
                   
-                  // Address Text
                   Row(
                     children: [
                       Icon(Icons.location_on_outlined, color: Theme.of(context).primaryColor),
@@ -211,7 +227,6 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                     height: 50,
                     child: ElevatedButton(
                       onPressed: _isMoving ? null : () {
-                        // RETURN DATA TO PREVIOUS SCREEN
                         Navigator.pop(context, {
                           'address': _selectedAddress,
                           'lat': _currentPosition.latitude,
@@ -227,6 +242,17 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                   ),
                 ],
               ),
+            ),
+          ),
+
+          // D. "MY LOCATION" BUTTON - Placed LAST to be on top, BOTTOM margin increased to 220
+          Positioned(
+            bottom: 220, 
+            right: 20,
+            child: FloatingActionButton(
+              backgroundColor: Colors.white,
+              child: const Icon(Icons.my_location, color: Colors.black87),
+              onPressed: _determinePosition,
             ),
           ),
         ],

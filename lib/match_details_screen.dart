@@ -276,6 +276,10 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
       case 'futsal': case 'football': case 'soccer': return 'assets/images/football.png';
       case 'badminton': return 'assets/images/badminton.png';
       case 'basketball': return 'assets/images/basketball.png';
+      case 'chess': return 'assets/images/chess.png';
+      case 'hockey': return 'assets/images/hockey.png';
+      case 'rugby': return 'assets/images/rugby.png';
+      case 'tennis': return 'assets/images/tennis.png';
       case 'ping pong': case 'table tennis': return 'assets/images/pingpong.png';
       default: return 'assets/images/others.png'; 
     }

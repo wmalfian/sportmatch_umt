@@ -29,7 +29,7 @@ void main() async {
 class SportMatchApp extends StatelessWidget {
   const SportMatchApp({super.key});
 
-  // Global Theme Notifier
+  // Global Theme Notifier//just want to update repo
   static final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.light);
 
   @override

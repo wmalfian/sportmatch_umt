@@ -136,7 +136,7 @@ class _MyGamesScreenState extends State<MyGamesScreen> with SingleTickerProvider
             builder: (context, snapshot) {
               
               if (snapshot.connectionState == ConnectionState.waiting) {
-                return ListView.builder(padding: const EdgeInsets.all(16), itemCount: 4, itemBuilder: (_, __) => const SkeletonMatchCard());
+                return ListView.builder(padding: const EdgeInsets.all(16), itemCount: 4, itemBuilder: (context, index) => const SkeletonMatchCard());
               }
 
               if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
@@ -201,10 +201,10 @@ class _MyGamesScreenState extends State<MyGamesScreen> with SingleTickerProvider
                   child: Container(
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
-                      color: Colors.red.withOpacity(0.9),
+                      color: Colors.red.withValues(alpha: 0.9),
                       shape: BoxShape.circle,
                       boxShadow: [
-                        BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 4, offset: const Offset(0, 2))
+                        BoxShadow(color: Colors.black.withValues(alpha: 0.2), blurRadius: 4, offset: const Offset(0, 2))
                       ]
                     ),
                     child: Icon(

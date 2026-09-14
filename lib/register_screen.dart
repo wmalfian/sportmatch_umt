@@ -110,7 +110,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       onTap: () => Navigator.pop(context),
                       child: Container(
                         padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), borderRadius: BorderRadius.circular(10)),
+                        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(10)),
                         child: const Icon(Icons.arrow_back, color: Colors.white),
                       ),
                     ),
@@ -211,7 +211,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(colors: [Color(0xFF00509D), Color(0xFF0075E1)]),
                       borderRadius: BorderRadius.circular(15),
-                      boxShadow: [BoxShadow(color: const Color(0xFF00509D).withOpacity(0.3), blurRadius: 10, offset: const Offset(0, 5))],
+                      boxShadow: [BoxShadow(color: const Color(0xFF00509D).withValues(alpha: 0.3), blurRadius: 10, offset: const Offset(0, 5))],
                     ),
                     child: ElevatedButton(
                       onPressed: _isLoading ? null : _handleRegister,

@@ -73,7 +73,7 @@ class _MainLayoutState extends State<MainLayout> {
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           color: navBgColor,
-          boxShadow: [BoxShadow(blurRadius: 20, color: Colors.black.withOpacity(0.1))],
+          boxShadow: [BoxShadow(blurRadius: 20, color: Colors.black.withValues(alpha: 0.1))],
         ),
         child: BottomNavigationBar(
           backgroundColor: navBgColor,

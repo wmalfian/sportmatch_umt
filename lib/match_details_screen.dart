@@ -404,7 +404,7 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
                             decoration: BoxDecoration(
                               color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8F9FE), 
                               borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: const Color(0xFF00C9A7).withOpacity(0.5), width: 1.5),
+                              border: Border.all(color: const Color(0xFF00C9A7).withValues(alpha: 0.5), width: 1.5),
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -488,7 +488,6 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> with SingleTick
     int guestCount = match.currentPlayers - realUserCount;
     if (guestCount < 0) guestCount = 0;
     
-    int totalItems = realUserCount + guestCount;
     bool isDark = Theme.of(context).brightness == Brightness.dark;
 
     return SizedBox(

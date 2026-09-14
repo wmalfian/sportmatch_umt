@@ -75,7 +75,7 @@ class UserProfileView extends StatelessWidget {
                           borderRadius: BorderRadius.circular(25),
                           boxShadow: [
                              BoxShadow(
-                               color: Colors.black.withOpacity(isDarkMode ? 0.3 : 0.08), 
+                               color: Colors.black.withValues(alpha: isDarkMode ? 0.3 : 0.08), 
                                blurRadius: 20, 
                                offset: const Offset(0, 10)
                              )
@@ -147,7 +147,7 @@ class UserProfileView extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(isDarkMode ? 0.2 : 0.02), 
+            color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.02), 
             blurRadius: 10, offset: const Offset(0, 5)
           )
         ],

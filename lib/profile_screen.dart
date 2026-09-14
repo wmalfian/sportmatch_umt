@@ -68,7 +68,7 @@ class ProfileScreen extends StatelessWidget {
                           borderRadius: BorderRadius.circular(25),
                           boxShadow: [
                              BoxShadow(
-                               color: Colors.black.withOpacity(isDarkMode ? 0.3 : 0.08), 
+                               color: Colors.black.withValues(alpha: isDarkMode ? 0.3 : 0.08), 
                                blurRadius: 20, 
                                offset: const Offset(0, 10)
                              )
@@ -162,7 +162,7 @@ class ProfileScreen extends StatelessWidget {
                            borderRadius: BorderRadius.circular(20),
                            boxShadow: [
                              BoxShadow(
-                               color: Colors.black.withOpacity(isDarkMode ? 0.2 : 0.05), 
+                               color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.05), 
                                blurRadius: 10, offset: const Offset(0, 5)
                              )
                            ],
@@ -170,7 +170,7 @@ class ProfileScreen extends StatelessWidget {
                          child: SwitchListTile(
                            title: Text("Dark Mode", style: TextStyle(fontWeight: FontWeight.bold, color: textColor)),
                            secondary: Icon(Icons.dark_mode, color: const Color(0xFF00509D)),
-                           activeColor: const Color(0xFF00C9A7),
+                           activeThumbColor: const Color(0xFF00C9A7),
                            value: SportMatchApp.themeNotifier.value == ThemeMode.dark,
                            onChanged: (bool isDark) {
                              SportMatchApp.themeNotifier.value = isDark ? ThemeMode.dark : ThemeMode.light;
@@ -241,7 +241,7 @@ class ProfileScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(isDarkMode ? 0.2 : 0.02), 
+            color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.02), 
             blurRadius: 10, offset: const Offset(0, 5)
           )
         ],
@@ -273,7 +273,7 @@ class ProfileScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
            BoxShadow(
-             color: Colors.black.withOpacity(isDarkMode ? 0.2 : 0.02), 
+             color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.02), 
              blurRadius: 10, offset: const Offset(0, 5)
            )
         ],

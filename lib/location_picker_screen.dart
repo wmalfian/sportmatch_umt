@@ -251,8 +251,8 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
             right: 20,
             child: FloatingActionButton(
               backgroundColor: Colors.white,
-              child: const Icon(Icons.my_location, color: Colors.black87),
               onPressed: _determinePosition,
+              child: const Icon(Icons.my_location, color: Colors.black87),
             ),
           ),
         ],

@@ -62,13 +62,13 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 40),
                     Container(
                       padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(color: Colors.white.withOpacity(0.1), borderRadius: BorderRadius.circular(15)),
+                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(15)),
                       child: const Icon(Icons.sports_handball, size: 50, color: Colors.white),
                     ),
                     const SizedBox(height: 20),
                     const Text("Welcome\nBack!", style: TextStyle(fontSize: 40, fontWeight: FontWeight.bold, color: Colors.white, height: 1.1)),
                     const SizedBox(height: 10),
-                    Text("Sign in to find your match.", style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 16)),
+                    Text("Sign in to find your match.", style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 16)),
                   ],
                 ),
               ),
@@ -140,7 +140,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(colors: [Color(0xFF00509D), Color(0xFF0075E1)]), 
                       borderRadius: BorderRadius.circular(15),
-                      boxShadow: [BoxShadow(color: const Color(0xFF00509D).withOpacity(0.3), blurRadius: 10, offset: const Offset(0, 5))],
+                      boxShadow: [BoxShadow(color: const Color(0xFF00509D).withValues(alpha: 0.3), blurRadius: 10, offset: const Offset(0, 5))],
                     ),
                     child: ElevatedButton(
                       onPressed: _isLoading ? null : _handleLogin,

@@ -319,7 +319,7 @@ class _HostMatchScreenState extends State<HostMatchScreen> {
                           decoration: BoxDecoration(
                             color: isDark ? const Color(0xFF003060) : const Color(0xFFE3F2FD),
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFF00509D).withOpacity(0.3)),
+                            border: Border.all(color: const Color(0xFF00509D).withValues(alpha: 0.3)),
                           ),
                           child: Row(
                             children: [
@@ -424,7 +424,7 @@ class _HostMatchScreenState extends State<HostMatchScreen> {
           decoration: BoxDecoration(
             gradient: const LinearGradient(colors: [Color(0xFF00509D), Color(0xFF0075E1)]),
             borderRadius: BorderRadius.circular(15),
-            boxShadow: [BoxShadow(color: const Color(0xFF00509D).withOpacity(0.4), blurRadius: 10, offset: const Offset(0, 5))],
+            boxShadow: [BoxShadow(color: const Color(0xFF00509D).withValues(alpha: 0.4), blurRadius: 10, offset: const Offset(0, 5))],
           ),
           child: ElevatedButton(
             onPressed: _isLoading ? null : _createMatch,

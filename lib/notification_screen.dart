@@ -259,7 +259,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: !isRead ? (isDark ? Colors.white.withOpacity(0.05) : Colors.blue.withOpacity(0.05)) : null,
+        color: !isRead ? (isDark ? Colors.white.withValues(alpha: 0.05) : Colors.blue.withValues(alpha: 0.05)) : null,
         borderRadius: BorderRadius.circular(10)
       ),
       padding: const EdgeInsets.all(8),

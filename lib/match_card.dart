@@ -123,7 +123,7 @@ class MatchCard extends StatelessWidget {
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            border: Border.all(color: statusColor.withOpacity(0.2), width: 3),
+                            border: Border.all(color: statusColor.withValues(alpha: 0.2), width: 3),
                           ),
                           child: Text(
                             "${match.currentPlayers}",

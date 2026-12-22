@@ -5,7 +5,7 @@
 		<key>CFBundleDevelopmentRegion</key>
 		<string>$(DEVELOPMENT_LANGUAGE)</string>
 		<key>CFBundleDisplayName</key>
-		<string>Sportmatch Umt</string>
+		<string>SportMatch</string>
 		<key>CFBundleExecutable</key>
 		<string>$(EXECUTABLE_NAME)</string>
 		<key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
 		<key>CFBundleInfoDictionaryVersion</key>
 		<string>6.0</string>
 		<key>CFBundleName</key>
-		<string>sportmatch_umt</string>
+		<string>SportMatch</string>
 		<key>CFBundlePackageType</key>
 		<string>APPL</string>
 		<key>CFBundleShortVersionString</key>
@@ -47,5 +47,17 @@
 		<true/>
 		<key>UIStatusBarHidden</key>
 		<false/>
+		<key>NSLocationWhenInUseUsageDescription</key>
+		<string>SportMatch needs your location to center the map and pick match venues.</string>
+		<key>NSPhotoLibraryUsageDescription</key>
+		<string>SportMatch needs photo library access to update your profile picture.</string>
+		<key>NSCameraUsageDescription</key>
+		<string>SportMatch needs camera access to take a profile picture.</string>
+		<key>GMSApiKey</key>
+		<string>AIzaSyDiZX8ENtf3EYzDrhUy2Pn5fuk50BrNfrg</string>
+		<key>UIBackgroundModes</key>
+		<array>
+			<string>remote-notification</string>
+		</array>
 	</dict>
 </plist>

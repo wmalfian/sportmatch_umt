@@ -1,9 +1,12 @@
 // File: lib/register_screen.dart
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';     
-import 'package:cloud_firestore/cloud_firestore.dart'; 
-import 'auth_service.dart';      
-import 'main_layout.dart';   
+import 'auth_service.dart';
+import 'main_layout.dart';
+import 'theme/app_theme.dart';
+import 'utils/app_config.dart';
+import 'utils/app_snackbar.dart';
+import 'utils/sport_assets.dart';
+import 'widgets/liquid_glass.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -13,222 +16,233 @@ class RegisterScreen extends StatefulWidget {
 }
 
 class _RegisterScreenState extends State<RegisterScreen> {
-  // Controllers
   final _nameController = TextEditingController();
   final _phoneController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
-  
+
   bool _isLoading = false;
+  bool _obscurePassword = true;
+  bool _obscureConfirm = true;
+  String _selectedGender = '';
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _phoneController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
+    _confirmController.dispose();
+    super.dispose();
+  }
 
   void _handleRegister() async {
-    // 1. Input Validation
-    if (_nameController.text.trim().isEmpty || _phoneController.text.trim().isEmpty) {
-       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Please fill in all fields"), backgroundColor: Colors.orange));
-       return;
+    final name = _nameController.text.trim();
+    final rawPhone = _phoneController.text.trim();
+    final digitsOnly = rawPhone.replaceAll(RegExp(r'\D'), '');
+    final email = _emailController.text.trim();
+    final password = _passwordController.text.trim();
+    final confirmPassword = _confirmController.text.trim();
+
+    if (name.isEmpty || rawPhone.isEmpty || email.isEmpty) {
+      AppSnackBar.warning(context, 'Please fill in all fields');
+      return;
     }
-    if (_passwordController.text != _confirmController.text) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Passwords do not match"), backgroundColor: Colors.red));
+    if (digitsOnly.length < 8 || digitsOnly.length > 12) {
+      AppSnackBar.warning(context, 'Please enter a valid Malaysian phone number');
+      return;
+    }
+    if (!email.contains('@') || !email.contains('.')) {
+      AppSnackBar.warning(context, 'Please enter a valid email address');
+      return;
+    }
+    if (password.length < 6) {
+      AppSnackBar.warning(context, 'Password must be at least 6 characters');
+      return;
+    }
+    if (password != confirmPassword) {
+      AppSnackBar.error(context, 'Passwords do not match');
+      return;
+    }
+    if (_selectedGender.isEmpty) {
+      AppSnackBar.warning(context, 'Please select your gender');
       return;
     }
 
     setState(() => _isLoading = true);
 
-    // 2. Create Auth User
+    String cleanPhone = digitsOnly;
+    if (cleanPhone.startsWith('60') && cleanPhone.length > 9) {
+      cleanPhone = cleanPhone.substring(2);
+    }
+    if (cleanPhone.startsWith('0')) cleanPhone = cleanPhone.substring(1);
+    final String fullPhone = '${AppConfig.defaultCountryDialCode}$cleanPhone';
+
     final authService = AuthService();
-    String? error = await authService.signUp(
-      email: _emailController.text.trim(),
-      password: _passwordController.text.trim(),
+    final String? error = await authService.signUp(
+      email: email,
+      password: password,
+      name: name,
+      phone: fullPhone,
+      gender: _selectedGender,
     );
 
-    // 3. If Successful, Save Details to Firestore
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
     if (error == null) {
-      User? user = FirebaseAuth.instance.currentUser;
-      if (user != null) {
-        try {
-          // Combine Country Code (+60) with the user input for storage
-          // Remove leading '0' if user typed it (e.g. 012 -> +6012)
-          String cleanPhone = _phoneController.text.trim();
-          if (cleanPhone.startsWith('0')) cleanPhone = cleanPhone.substring(1);
-          String fullPhone = "+60$cleanPhone";
-
-          await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
-            'name': _nameController.text.trim(), // Saved as "Username"
-            'phone': fullPhone,                  // Saved with +60
-            'email': _emailController.text.trim(),
-            'matric': '', 
-            'bio': 'no bio',
-            'photoUrl': '', 
-            'createdAt': FieldValue.serverTimestamp(),
-          });
-
-          if (mounted) {
-            // Navigate to Home
-            Navigator.pushReplacement(
-              context, 
-              MaterialPageRoute(builder: (context) => const MainLayout())
-            );
-          }
-        } catch (e) {
-          if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Database Error: $e"), backgroundColor: Colors.red));
-        }
-      }
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (context) => const MainLayout()),
+      );
     } else {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error), backgroundColor: Colors.red));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error), backgroundColor: AppTheme.danger),
+      );
     }
-
-    if (mounted) setState(() => _isLoading = false);
   }
 
   @override
   Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color titleColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final Color subColor = isDark ? Colors.white70 : const Color(0xFF475569);
+
     return Scaffold(
-      backgroundColor: Colors.white,
-      body: SingleChildScrollView(
-        child: Column(
-          children: [
-            // --- 1. HEADER ---
-            Container(
-              height: 260,
-              width: double.infinity,
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft, end: Alignment.bottomRight,
-                  colors: [Color(0xFF00509D), Color(0xFF003060)], 
+      body: LiquidGlassBackground(
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LiquidGlassCard(
+                  borderRadius: 14,
+                  padding: const EdgeInsets.all(10),
+                  onTap: () => Navigator.pop(context),
+                  child: const Icon(Icons.arrow_back_rounded, size: 22),
                 ),
-                borderRadius: BorderRadius.only(bottomLeft: Radius.circular(50)),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(30),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const SizedBox(height: 30),
-                    GestureDetector(
-                      onTap: () => Navigator.pop(context),
-                      child: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(10)),
-                        child: const Icon(Icons.arrow_back, color: Colors.white),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    const Text("Create\nAccount", style: TextStyle(fontSize: 36, fontWeight: FontWeight.bold, color: Colors.white, height: 1.1)),
-                  ],
+                const SizedBox(height: 20),
+                Text(
+                  'Create Account',
+                  style: TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.7,
+                    color: titleColor,
+                  ),
                 ),
-              ),
-            ),
-
-            // --- 2. FORM ---
-            Padding(
-              padding: const EdgeInsets.all(30),
-              child: Column(
-                children: [
-                  // 1. USERNAME
-                  TextField(
-                    controller: _nameController,
-                    style: const TextStyle(color: Colors.black),
-                    decoration: InputDecoration(
-                      labelText: "Username", // Changed from "Full Name"
-                      labelStyle: TextStyle(color: Colors.grey[600]),
-                      prefixIcon: const Icon(Icons.person, color: Color(0xFF00509D)),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
-                      filled: true, fillColor: Colors.grey.shade50,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-
-                  // 2. PHONE NUMBER (With Country Code)
-                  TextField(
-                    controller: _phoneController,
-                    keyboardType: TextInputType.phone,
-                    style: const TextStyle(color: Colors.black),
-                    decoration: InputDecoration(
-                      labelText: "Phone Number",
-                      labelStyle: TextStyle(color: Colors.grey[600]),
-                      // Icon + Country Code Prefix
-                      prefixIcon: const Icon(Icons.phone_android, color: Color(0xFF00509D)),
-                      prefixText: '+60 ', // Visual Prefix
-                      prefixStyle: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 16),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
-                      filled: true, fillColor: Colors.grey.shade50,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-
-                  // 3. EMAIL
-                  TextField(
-                    controller: _emailController,
-                    keyboardType: TextInputType.emailAddress,
-                    style: const TextStyle(color: Colors.black),
-                    decoration: InputDecoration(
-                      labelText: "Email", // Changed from "Student Email"
-                      labelStyle: TextStyle(color: Colors.grey[600]),
-                      prefixIcon: const Icon(Icons.email_outlined, color: Color(0xFF00509D)),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
-                      filled: true, fillColor: Colors.grey.shade50,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  
-                  // 4. PASSWORD
-                  TextField(
-                    controller: _passwordController,
-                    obscureText: true,
-                    style: const TextStyle(color: Colors.black),
-                    decoration: InputDecoration(
-                      labelText: "Password",
-                      labelStyle: TextStyle(color: Colors.grey[600]),
-                      prefixIcon: const Icon(Icons.lock_outline, color: Color(0xFF00509D)),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
-                      filled: true, fillColor: Colors.grey.shade50,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  
-                  // 5. CONFIRM PASSWORD
-                  TextField(
-                    controller: _confirmController,
-                    obscureText: true,
-                    style: const TextStyle(color: Colors.black),
-                    decoration: InputDecoration(
-                      labelText: "Confirm Password",
-                      labelStyle: TextStyle(color: Colors.grey[600]),
-                      prefixIcon: const Icon(Icons.lock_clock, color: Color(0xFF00509D)),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
-                      filled: true, fillColor: Colors.grey.shade50,
-                    ),
-                  ),
-                  
-                  const SizedBox(height: 30),
-                  
-                  // SIGN UP BUTTON
-                  Container(
-                    width: double.infinity,
-                    height: 55,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(colors: [Color(0xFF00509D), Color(0xFF0075E1)]),
-                      borderRadius: BorderRadius.circular(15),
-                      boxShadow: [BoxShadow(color: const Color(0xFF00509D).withValues(alpha: 0.3), blurRadius: 10, offset: const Offset(0, 5))],
-                    ),
-                    child: ElevatedButton(
-                      onPressed: _isLoading ? null : _handleRegister,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.transparent, 
-                        shadowColor: Colors.transparent, 
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15))
+                const SizedBox(height: 6),
+                Text(
+                  'Join the SportMatch community.',
+                  style: TextStyle(fontSize: 15, color: subColor),
+                ),
+                const SizedBox(height: 22),
+                LiquidGlassCard(
+                  borderRadius: 28,
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    children: [
+                      TextField(
+                        controller: _nameController,
+                        decoration: const InputDecoration(
+                          labelText: 'Username',
+                          prefixIcon: Icon(Icons.person_outline_rounded),
+                        ),
                       ),
-                      child: _isLoading 
-                        ? const CircularProgressIndicator(color: Colors.white) 
-                        : const Text("Sign Up", style: TextStyle(fontSize: 18, color: Colors.white, fontWeight: FontWeight.bold)),
-                    ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _phoneController,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'Phone Number',
+                          prefixIcon: Icon(Icons.phone_android_rounded),
+                          prefixText: '${AppConfig.defaultCountryDialCode} ',
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _emailController,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(
+                          labelText: 'Email',
+                          prefixIcon: Icon(Icons.email_outlined),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _passwordController,
+                        obscureText: _obscurePassword,
+                        decoration: InputDecoration(
+                          labelText: 'Password',
+                          prefixIcon: const Icon(Icons.lock_outline_rounded),
+                          suffixIcon: IconButton(
+                            icon: Icon(
+                              _obscurePassword
+                                  ? Icons.visibility_off_rounded
+                                  : Icons.visibility_rounded,
+                            ),
+                            onPressed: () => setState(
+                              () => _obscurePassword = !_obscurePassword,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _confirmController,
+                        obscureText: _obscureConfirm,
+                        decoration: InputDecoration(
+                          labelText: 'Confirm Password',
+                          prefixIcon: const Icon(Icons.lock_clock_outlined),
+                          suffixIcon: IconButton(
+                            icon: Icon(
+                              _obscureConfirm
+                                  ? Icons.visibility_off_rounded
+                                  : Icons.visibility_rounded,
+                            ),
+                            onPressed: () => setState(
+                              () => _obscureConfirm = !_obscureConfirm,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      DropdownButtonFormField<String>(
+                        initialValue:
+                            _selectedGender.isEmpty ? null : _selectedGender,
+                        decoration: const InputDecoration(
+                          labelText: 'Gender (Required)',
+                          prefixIcon: Icon(Icons.wc_rounded),
+                        ),
+                        items: SportAssets.userGenders
+                            .map(
+                              (g) => DropdownMenuItem(
+                                value: g,
+                                child: Text(g),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (val) {
+                          if (val != null) {
+                            setState(() => _selectedGender = val);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 24),
+                      LiquidGlassButton(
+                        label: 'Sign Up',
+                        isLoading: _isLoading,
+                        onPressed: _handleRegister,
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 20),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

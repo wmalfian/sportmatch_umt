@@ -1,8 +1,12 @@
 // File: lib/splash_screen.dart
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart'; 
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'login_screen.dart';
 import 'onboarding_screen.dart';
-import 'main_layout.dart'; // <--- UPDATED: Import the new Swipe Layout
+import 'main_layout.dart';
+import 'theme/app_theme.dart';
+import 'widgets/liquid_glass.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -11,67 +15,137 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> {
+class _SplashScreenState extends State<SplashScreen>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _scaleAnim;
+  late Animation<double> _fadeAnim;
+
   @override
   void initState() {
     super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+    _scaleAnim = CurvedAnimation(parent: _controller, curve: Curves.easeOutBack);
+    _fadeAnim = CurvedAnimation(parent: _controller, curve: Curves.easeIn);
+    _controller.forward();
     _checkUserAndNavigate();
   }
 
-  // Check if user is already logged in
-  void _checkUserAndNavigate() async {
-    // Wait 2 seconds for the logo effect (so it doesn't flash too fast)
-    await Future.delayed(const Duration(seconds: 2));
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
+  void _checkUserAndNavigate() async {
+    await Future.delayed(const Duration(seconds: 2));
     if (!mounted) return;
 
-    // Ask Firebase: "Do we have a user?"
-    User? user = FirebaseAuth.instance.currentUser;
+    User? user;
+    try {
+      user = FirebaseAuth.instance.currentUser;
+    } catch (e) {
+      debugPrint('Auth check fallback: $e');
+    }
 
     if (user != null) {
-      // User is logged in -> Go to MainLayout (Swipeable Tabs)
       Navigator.pushReplacement(
-        context, 
-        MaterialPageRoute(builder: (context) => const MainLayout()) // <--- CHANGED HERE
+        context,
+        MaterialPageRoute(builder: (context) => const MainLayout()),
       );
-    } else {
-      // No user -> Go to Onboarding
-      Navigator.pushReplacement(
-        context, 
-        MaterialPageRoute(builder: (context) => const OnboardingScreen())
-      );
+      return;
     }
+
+    bool hasSeenOnboarding = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      hasSeenOnboarding = prefs.getBool('hasSeenOnboarding') ?? false;
+    } catch (e) {
+      debugPrint('Prefs check fallback: $e');
+    }
+    if (!mounted) return;
+
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (context) =>
+            hasSeenOnboarding ? const LoginScreen() : const OnboardingScreen(),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+
     return Scaffold(
-      backgroundColor: const Color(0xFF00509D), 
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
+      body: LiquidGlassBackground(
+        child: Center(
+          child: FadeTransition(
+            opacity: _fadeAnim,
+            child: ScaleTransition(
+              scale: _scaleAnim,
+              child: LiquidGlassCard(
+                borderRadius: 34,
+                padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 36),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        gradient: AppTheme.accentGradient,
+                        borderRadius: BorderRadius.circular(24),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppTheme.primary.withValues(alpha: 0.35),
+                            blurRadius: 20,
+                            offset: const Offset(0, 8),
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.sports_handball_rounded,
+                        size: 54,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    Text(
+                      'SportMatch',
+                      style: TextStyle(
+                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.5,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Find your squad nearby',
+                      style: TextStyle(
+                        color: isDark ? Colors.white60 : const Color(0xFF64748B),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    const SizedBox(
+                      width: 26,
+                      height: 26,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        color: AppTheme.accent,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              child: const Icon(Icons.sports_handball, size: 60, color: Color(0xFF00509D)),
             ),
-            const SizedBox(height: 20),
-            const Text(
-              "SportMatch UMT",
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 1.2,
-              ),
-            ),
-            const SizedBox(height: 10),
-            const CircularProgressIndicator(color: Colors.white),
-          ],
+          ),
         ),
       ),
     );

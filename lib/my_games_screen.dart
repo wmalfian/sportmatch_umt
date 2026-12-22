@@ -2,10 +2,15 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:intl/intl.dart';
 import 'match_model.dart';
 import 'match_card.dart';
 import 'skeleton_match_card.dart';
+import 'host_match_sheet.dart';
+import 'fancy_route.dart';
+import 'services/match_service.dart';
+import 'theme/app_theme.dart';
+import 'widgets/liquid_glass.dart';
+import 'widgets/stream_error_state.dart';
 
 class MyGamesScreen extends StatefulWidget {
   const MyGamesScreen({super.key});
@@ -14,10 +19,19 @@ class MyGamesScreen extends StatefulWidget {
   State<MyGamesScreen> createState() => _MyGamesScreenState();
 }
 
-class _MyGamesScreenState extends State<MyGamesScreen> with SingleTickerProviderStateMixin {
+class _MyGamesScreenState extends State<MyGamesScreen>
+    with SingleTickerProviderStateMixin, AutomaticKeepAliveClientMixin {
   late TabController _tabController;
-  final String _currentUserId = FirebaseAuth.instance.currentUser?.uid ?? "";
+  String get _currentUserId => FirebaseAuth.instance.currentUser?.uid ?? '';
+  late final Stream<QuerySnapshot> _myMatchesStream = FirebaseFirestore.instance
+      .collection('matches')
+      .where('joinedUserIds', arrayContains: _currentUserId)
+      .limit(50)
+      .snapshots();
   bool _isLoading = false;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
@@ -31,24 +45,31 @@ class _MyGamesScreenState extends State<MyGamesScreen> with SingleTickerProvider
     super.dispose();
   }
 
-  // --- LOGIC: LEAVE OR DELETE MATCH ---
   Future<void> _handleLeaveOrDelete(MatchModel match) async {
-    bool isHost = match.hostId == _currentUserId;
-    String action = isHost ? "Delete" : "Leave";
+    final bool isHost = match.hostId == _currentUserId;
+    final String action = isHost ? 'Delete' : 'Leave';
 
-    bool? confirm = await showDialog(
+    final bool? confirm = await showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text("$action Match?"),
-        content: Text(isHost 
-          ? "This will cancel the game for everyone." 
-          : "Are you sure you want to leave this game?"),
+        title: Text('$action Match?'),
+        content: Text(
+          isHost
+              ? 'This will cancel the game for everyone.'
+              : 'Are you sure you want to leave this game?',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text("Cancel")),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(context, true), 
-            child: Text(action, style: const TextStyle(color: Colors.white)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.danger,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(action),
           ),
         ],
       ),
@@ -57,165 +78,270 @@ class _MyGamesScreenState extends State<MyGamesScreen> with SingleTickerProvider
     if (confirm != true) return;
 
     setState(() => _isLoading = true);
-
     try {
-      if (isHost) {
-        await FirebaseFirestore.instance.collection('matches').doc(match.id).delete();
-      } else {
-        await FirebaseFirestore.instance.collection('matches').doc(match.id).update({
-          'currentPlayers': FieldValue.increment(-1),
-          'joinedUserIds': FieldValue.arrayRemove([_currentUserId]),
-        });
+      await MatchService().leaveOrDeleteMatch(match);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isHost
+                  ? 'Match deleted successfully'
+                  : 'Left match successfully',
+            ),
+          ),
+        );
       }
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Match $action" "d successfully")));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppTheme.danger,
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  DateTime _parseDate(String dateStr) {
-    try {
-      DateFormat format = DateFormat('MMMM d, h:mm a');
-      DateTime parsed = format.parse(dateStr);
-      DateTime now = DateTime.now();
-      int year = now.year;
-      if (parsed.month < now.month && (now.month - parsed.month) > 6) {
-        year++; 
-      }
-      return DateTime(year, parsed.month, parsed.day, parsed.hour, parsed.minute);
-    } catch (e) {
-      return DateTime(2099);
-    }
+  DateTime _parseDate(MatchModel match) {
+    return match.effectiveDateTime ?? DateTime(2099);
   }
 
   @override
   Widget build(BuildContext context) {
-    final Color bgColor = Theme.of(context).scaffoldBackgroundColor;
-    
+    super.build(context);
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color textColor = isDark ? Colors.white : const Color(0xFF0F172A);
+
     return Scaffold(
-      backgroundColor: bgColor,
-      appBar: AppBar(
-        title: const Text("My Games", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
-        centerTitle: true,
-        elevation: 0,
-        // --- FIXED: ADDED GRADIENT HEADER ---
-        flexibleSpace: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft, end: Alignment.bottomRight,
-              colors: [Color(0xFF00509D), Color(0xFF003060)], 
-            ),
+      body: LiquidGlassBackground(
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'My Games',
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.6,
+                        color: textColor,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    LiquidGlassCard(
+                      borderRadius: 20,
+                      padding: const EdgeInsets.all(5),
+                      child: TabBar(
+                        controller: _tabController,
+                        dividerColor: Colors.transparent,
+                        indicatorSize: TabBarIndicatorSize.tab,
+                        indicator: BoxDecoration(
+                          color: isDark ? AppTheme.accent : AppTheme.primary,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        labelColor: Colors.white,
+                        unselectedLabelColor:
+                            isDark ? Colors.white60 : const Color(0xFF64748B),
+                        labelStyle: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                        tabs: const [
+                          Tab(text: 'Upcoming'),
+                          Tab(text: 'History'),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: _isLoading
+                    ? const Center(child: CircularProgressIndicator())
+                    : StreamBuilder<QuerySnapshot>(
+                        stream: _myMatchesStream,
+                        builder: (context, snapshot) {
+                          if (snapshot.hasError) {
+                            return StreamErrorState(
+                              message: 'Could not load your games.',
+                              onRetry: () => setState(() {}),
+                            );
+                          }
+                          if (snapshot.connectionState ==
+                              ConnectionState.waiting) {
+                            return ListView.builder(
+                              padding:
+                                  const EdgeInsets.fromLTRB(16, 4, 16, 110),
+                              itemCount: 4,
+                              itemBuilder: (context, index) =>
+                                  const SkeletonMatchCard(),
+                            );
+                          }
+
+                          if (!snapshot.hasData ||
+                              snapshot.data!.docs.isEmpty) {
+                            return _buildEmptyState(
+                              "You haven't joined any matches yet.",
+                              Icons.sports_handball_outlined,
+                            );
+                          }
+
+                          final List<MatchModel> allMatches = [];
+                          for (final doc in snapshot.data!.docs) {
+                            try {
+                              allMatches.add(MatchModel.fromFirestore(doc));
+                            } catch (e) {
+                              debugPrint('Skipping malformed match ${doc.id}: $e');
+                            }
+                          }
+
+                          final List<MatchModel> upcoming = [];
+                          final List<MatchModel> history = [];
+                          final DateTime now = DateTime.now();
+
+                          for (final match in allMatches) {
+                            final DateTime matchDate = _parseDate(match);
+                            if (matchDate.isAfter(now)) {
+                              upcoming.add(match);
+                            } else {
+                              history.add(match);
+                            }
+                          }
+
+                          upcoming.sort(
+                            (a, b) => _parseDate(a).compareTo(_parseDate(b)),
+                          );
+                          history.sort(
+                            (a, b) => _parseDate(b).compareTo(_parseDate(a)),
+                          );
+
+                          return TabBarView(
+                            controller: _tabController,
+                            children: [
+                              upcoming.isEmpty
+                                  ? _buildEmptyState(
+                                      'No upcoming games.',
+                                      Icons.event_busy_rounded,
+                                    )
+                                  : _buildMatchList(
+                                      upcoming,
+                                      allowCancel: true,
+                                    ),
+                              history.isEmpty
+                                  ? _buildEmptyState(
+                                      'No game history yet.',
+                                      Icons.history_rounded,
+                                    )
+                                  : _buildMatchList(
+                                      history,
+                                      allowCancel: false,
+                                    ),
+                            ],
+                          );
+                        },
+                      ),
+              ),
+            ],
           ),
-        ),
-        // ------------------------------------
-        
-        // --- FIXED: UPDATED TAB COLORS FOR DARK BACKGROUND ---
-        bottom: TabBar(
-          controller: _tabController,
-          labelColor: Colors.white,            // Active Text: White
-          unselectedLabelColor: Colors.white60, // Inactive Text: Faded White
-          indicatorColor: const Color(0xFF00C9A7), // Teal Indicator (Pops nicely on blue)
-          indicatorWeight: 3,
-          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-          tabs: const [
-            Tab(text: "Upcoming"),
-            Tab(text: "History"),
-          ],
         ),
       ),
-      
-      body: _isLoading 
-        ? const Center(child: CircularProgressIndicator())
-        : StreamBuilder<QuerySnapshot>(
-            stream: FirebaseFirestore.instance
-                .collection('matches')
-                .where('joinedUserIds', arrayContains: _currentUserId)
-                .snapshots(),
-            builder: (context, snapshot) {
-              
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return ListView.builder(padding: const EdgeInsets.all(16), itemCount: 4, itemBuilder: (context, index) => const SkeletonMatchCard());
-              }
-
-              if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                return _buildEmptyState("You haven't joined any matches yet.", Icons.sports_handball);
-              }
-
-              List<MatchModel> allMatches = snapshot.data!.docs
-                  .map((doc) => MatchModel.fromFirestore(doc))
-                  .toList();
-
-              List<MatchModel> upcoming = [];
-              List<MatchModel> history = [];
-              DateTime now = DateTime.now();
-
-              for (var match in allMatches) {
-                DateTime matchDate = _parseDate(match.time);
-                if (matchDate.isAfter(now)) {
-                  upcoming.add(match);
-                } else {
-                  history.add(match);
-                }
-              }
-
-              upcoming.sort((a, b) => _parseDate(a.time).compareTo(_parseDate(b.time)));
-              history.sort((a, b) => _parseDate(b.time).compareTo(_parseDate(a.time)));
-
-              return TabBarView(
-                controller: _tabController,
-                children: [
-                  upcoming.isEmpty 
-                      ? _buildEmptyState("No upcoming games.", Icons.event_busy)
-                      : _buildMatchList(upcoming, allowCancel: true), 
-
-                  history.isEmpty 
-                      ? _buildEmptyState("No game history yet.", Icons.history)
-                      : _buildMatchList(history, allowCancel: false), 
-                ],
-              );
-            },
-          ),
     );
   }
 
   Widget _buildMatchList(List<MatchModel> matches, {required bool allowCancel}) {
     return ListView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
       itemCount: matches.length,
       itemBuilder: (context, index) {
         final match = matches[index];
-        bool isHost = match.hostId == _currentUserId;
+        final bool isHost = match.hostId == _currentUserId;
 
-        return Stack(
-          children: [
-            MatchCard(match: match),
-
-            if (allowCancel)
-              Positioned(
-                top: 10,
-                right: 10,
-                child: GestureDetector(
-                  onTap: () => _handleLeaveOrDelete(match),
-                  child: Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: BoxDecoration(
-                      color: Colors.red.withValues(alpha: 0.9),
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(color: Colors.black.withValues(alpha: 0.2), blurRadius: 4, offset: const Offset(0, 2))
-                      ]
+        return MatchCard(
+          match: match,
+          footerAction: allowCancel
+              ? SizedBox(
+                  width: double.infinity,
+                  child: TextButton.icon(
+                    onPressed: () => _handleLeaveOrDelete(match),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppTheme.danger,
+                      backgroundColor:
+                          AppTheme.danger.withValues(alpha: 0.08),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
-                    child: Icon(
-                      isHost ? Icons.delete_outline : Icons.logout, 
-                      color: Colors.white, 
-                      size: 18
+                    icon: Icon(
+                      isHost
+                          ? Icons.delete_outline_rounded
+                          : Icons.logout_rounded,
+                      size: 16,
+                    ),
+                    label: Text(
+                      isHost ? 'Cancel Match' : 'Leave Match',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                )
+              : SizedBox(
+                  width: double.infinity,
+                  child: TextButton.icon(
+                    onPressed: () async {
+                      final gender =
+                          await MatchService().getCurrentUserGender();
+                      if (!context.mounted) return;
+                      if (gender.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Please set your gender in Edit Profile before hosting a match.',
+                            ),
+                            backgroundColor: AppTheme.warning,
+                          ),
+                        );
+                        return;
+                      }
+                      Navigator.push(
+                        context,
+                        FancyRoute(
+                          page: HostMatchScreen(templateMatch: match),
+                        ),
+                      );
+                    },
+                    style: TextButton.styleFrom(
+                      foregroundColor:
+                          Theme.of(context).brightness == Brightness.dark
+                              ? AppTheme.primaryDarkMode
+                              : AppTheme.primary,
+                      backgroundColor:
+                          AppTheme.primary.withValues(alpha: 0.09),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: const Icon(Icons.replay_rounded, size: 16),
+                    label: const Text(
+                      'Play Again',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
-              ),
-          ],
         );
       },
     );
@@ -223,13 +349,23 @@ class _MyGamesScreenState extends State<MyGamesScreen> with SingleTickerProvider
 
   Widget _buildEmptyState(String message, IconData icon) {
     return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, size: 80, color: Colors.grey[300]),
-          const SizedBox(height: 15),
-          Text(message, style: TextStyle(color: Colors.grey[500], fontSize: 16)),
-        ],
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 80),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 72, color: Colors.grey.withValues(alpha: 0.45)),
+            const SizedBox(height: 12),
+            Text(
+              message,
+              style: TextStyle(
+                color: Colors.grey.withValues(alpha: 0.8),
+                fontSize: 15.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

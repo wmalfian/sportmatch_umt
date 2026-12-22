@@ -1,0 +1,80 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Users: authenticated users can read profiles; only the owner can create/update/delete their own profile.
+    // Once a user's gender is set, it cannot be changed.
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isOwner(userId);
+      allow update: if isOwner(userId) && (
+        !('gender' in resource.data) ||
+        resource.data.gender == '' ||
+        request.resource.data.gender == resource.data.gender
+      );
+    }
+
+    // Matches: authenticated users can read/create; host can update/delete;
+    // non-host players can only update currentPlayers, joinedUserIds, and waitlistUserIds.
+    match /matches/{matchId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.hostId == request.auth.uid
+        && request.resource.data.currentPlayers <= request.resource.data.totalSlots;
+      allow update: if isSignedIn() && (
+        (
+          resource.data.hostId == request.auth.uid &&
+          request.resource.data.currentPlayers <= request.resource.data.totalSlots
+        ) ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['currentPlayers', 'joinedUserIds', 'waitlistUserIds', 'playerStatuses']) &&
+          request.resource.data.currentPlayers >= 0 &&
+          request.resource.data.currentPlayers <= resource.data.totalSlots &&
+          request.resource.data.joinedUserIds.size() == request.resource.data.currentPlayers
+        )
+      );
+      allow delete: if isSignedIn() && resource.data.hostId == request.auth.uid;
+
+      // In-match group chat messages
+      match /messages/{messageId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && request.resource.data.senderId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isSignedIn()
+          && get(/databases/$(database)/documents/matches/$(matchId)).data.hostId == request.auth.uid;
+      }
+    }
+
+    // Notifications: only recipient can read/update (mark as read); signed-in users can create.
+    match /notifications/{notificationId} {
+      allow read, update: if isSignedIn() && resource.data.recipientId == request.auth.uid;
+      allow create: if isSignedIn();
+      allow delete: if isSignedIn() && resource.data.recipientId == request.auth.uid;
+    }
+
+    // Moderation reports: signed-in users can create reports under their own reporterId.
+    match /reports/{reportId} {
+      allow create: if isSignedIn()
+        && request.resource.data.reporterId == request.auth.uid;
+      allow read, update, delete: if false;
+    }
+
+    // Post-match kudos: signed-in users can read counts and give 1 kudos per match/teammate.
+    match /kudos/{kudosId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.giverId == request.auth.uid
+        && request.resource.data.targetUserId != request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}

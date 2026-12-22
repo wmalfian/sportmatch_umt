@@ -5,9 +5,8 @@ class FancyRoute extends PageRouteBuilder {
   final Widget page;
 
   FancyRoute({required this.page}) : super(
-    // 1. SLOWER DURATION: Increased to 800ms for a "luxury" slow feel
-    transitionDuration: const Duration(milliseconds: 500), 
-    reverseTransitionDuration: const Duration(milliseconds: 500),
+    transitionDuration: const Duration(milliseconds: 260),
+    reverseTransitionDuration: const Duration(milliseconds: 240),
     
     pageBuilder: (context, animation, secondaryAnimation) => page,
     

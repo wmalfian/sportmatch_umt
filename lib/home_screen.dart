@@ -1,14 +1,37 @@
 // File: lib/home_screen.dart
+import 'dart:async';
+import 'dart:ui';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'edit_profile_screen.dart';
 import 'match_model.dart';
 import 'match_card.dart';
 import 'notification_screen.dart';
+import 'qr_scanner_screen.dart';
 import 'fancy_route.dart';
 import 'skeleton_match_card.dart';
+import 'theme/app_theme.dart';
+import 'utils/app_config.dart';
+import 'utils/distance_utils.dart';
+import 'utils/match_date_utils.dart';
+import 'utils/sport_assets.dart';
+import 'widgets/liquid_glass.dart';
+import 'widgets/stream_error_state.dart';
 
-enum MatchSort { newest, oldest, soonest, latest, mostSlots, leastSlots }
+enum MatchSort {
+  newest,
+  oldest,
+  soonest,
+  latest,
+  mostSlots,
+  leastSlots,
+  nearest,
+}
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -17,209 +40,345 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen>
+    with AutomaticKeepAliveClientMixin {
   String selectedCategory = 'All';
   String selectedDate = 'Anytime';
   bool hideFullGames = false;
+  bool freeOnly = false;
+  bool eligibleOnly = false;
+  double? _maxRadiusKm;
+  List<String> _favoriteSports = const [];
+  List<String> _blockedUserIds = const [];
+  String? _userGender;
+  Map<String, dynamic> _userProfileData = const {};
+  bool _showMapView = false;
+  MatchModel? _selectedMapMatch;
+  LatLng? _userLatLng;
   MatchSort _currentSort = MatchSort.newest;
 
-  String searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
+  final ValueNotifier<String> _searchQueryNotifier = ValueNotifier<String>('');
+  Timer? _searchDebounce;
 
-  // --- UPDATED: PARSE BOTH DATE AND TIME ---
-  DateTime? _parseMatchDate(String dateStr) {
+  String get _currentUserId => FirebaseAuth.instance.currentUser?.uid ?? '';
+  late Stream<QuerySnapshot> _matchesStream = _createMatchesStream();
+  late final Stream<QuerySnapshot> _notificationsStream = _currentUserId.isEmpty
+      ? const Stream<QuerySnapshot>.empty()
+      : FirebaseFirestore.instance
+          .collection('notifications')
+          .where('recipientId', isEqualTo: _currentUserId)
+          .where('isRead', isEqualTo: false)
+          .limit(50)
+          .snapshots();
+
+  Stream<QuerySnapshot> _createMatchesStream() {
+    return FirebaseFirestore.instance
+        .collection('matches')
+        .orderBy('createdAt', descending: true)
+        .limit(100)
+        .snapshots();
+  }
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUserLocationSilently();
+    _loadUserPreferences();
+  }
+
+  Future<void> _loadUserPreferences() async {
+    if (_currentUserId.isEmpty) return;
     try {
-      // Input Format: "January 7, 5:41 PM"
-      List<String> mainParts = dateStr.split(',');
-      if (mainParts.length < 2) return null;
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(_currentUserId)
+          .get();
+      if (doc.exists && mounted) {
+        final data = doc.data() ?? const {};
+        final rawFavs = data['favoriteSports'];
+        final rawBlocked = data['blockedUserIds'];
+        setState(() {
+          _userProfileData = data;
+          _userGender = (data['gender'] ?? '').toString().trim();
+          _favoriteSports =
+              rawFavs is List ? List<String>.from(rawFavs) : const [];
+          _blockedUserIds =
+              rawBlocked is List ? List<String>.from(rawBlocked) : const [];
+        });
+      }
+    } catch (_) {}
+  }
 
-      String datePart = mainParts[0].trim(); // "January 7"
-      String timePart = mainParts[1].trim(); // "5:41 PM"
+  Future<void> _loadUserLocationSilently() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return;
 
-      // 1. Parse Date
-      List<String> dateComponents = datePart.split(' ');
-      String monthName = dateComponents[0];
-      int day = int.parse(dateComponents[1]);
-
-      Map<String, int> months = {
-        "January": 1,
-        "February": 2,
-        "March": 3,
-        "April": 4,
-        "May": 5,
-        "June": 6,
-        "July": 7,
-        "August": 8,
-        "September": 9,
-        "October": 10,
-        "November": 11,
-        "December": 12,
-      };
-
-      int month = months[monthName] ?? 1;
-      int year = DateTime.now().year;
-
-      // 2. Parse Time (Handle AM/PM and 24h)
-      int hour = 0;
-      int minute = 0;
-
-      if (timePart.contains("AM") || timePart.contains("PM")) {
-        bool isPM = timePart.contains("PM");
-        // Remove text to get "5:41"
-        String cleanTime = timePart.replaceAll(RegExp(r'[A-Z]'), '').trim();
-        List<String> timeSplit = cleanTime.split(':');
-        hour = int.parse(timeSplit[0]);
-        minute = int.parse(timeSplit[1]);
-
-        if (isPM && hour != 12) hour += 12;
-        if (!isPM && hour == 12) hour = 0;
-      } else {
-        // Fallback for 24h format
-        List<String> timeSplit = timePart.split(':');
-        hour = int.parse(timeSplit[0]);
-        minute = int.parse(timeSplit[1]);
+      final permission = await Geolocator.checkPermission();
+      if (permission != LocationPermission.whileInUse &&
+          permission != LocationPermission.always) {
+        return;
       }
 
-      return DateTime(year, month, day, hour, minute);
+      final pos = await Geolocator.getLastKnownPosition() ??
+          await Geolocator.getCurrentPosition();
+      if (mounted) {
+        setState(() {
+          _userLatLng = LatLng(pos.latitude, pos.longitude);
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _requestUserLocation() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Please turn on device location services.'),
+            ),
+          );
+        }
+        return;
+      }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Location permission is required to show nearby distances.',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+
+      final pos = await Geolocator.getCurrentPosition();
+      if (mounted) {
+        setState(() {
+          _userLatLng = LatLng(pos.latitude, pos.longitude);
+        });
+      }
     } catch (e) {
-      return null;
+      debugPrint('Error getting location: $e');
     }
   }
 
-  bool _isSameDay(DateTime? d1, DateTime d2) {
-    if (d1 == null) return false;
-    return d1.year == d2.year && d1.month == d2.month && d1.day == d2.day;
+  double? _distanceMetersFor(MatchModel match) {
+    if (_userLatLng == null ||
+        match.latitude == null ||
+        match.longitude == null) {
+      return null;
+    }
+    return DistanceUtils.haversineMeters(
+      lat1: _userLatLng!.latitude,
+      lng1: _userLatLng!.longitude,
+      lat2: match.latitude!,
+      lng2: match.longitude!,
+    );
+  }
+
+  String? _distanceLabelFor(MatchModel match) {
+    final meters = _distanceMetersFor(match);
+    if (meters == null) return null;
+    return DistanceUtils.formatDistance(meters);
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    _searchQueryNotifier.dispose();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 200), () {
+      if (mounted) {
+        _searchQueryNotifier.value = value;
+      }
+    });
   }
 
   Future<void> _handleRefresh() async {
-    await Future.delayed(const Duration(milliseconds: 1500));
-    setState(() {});
+    await _loadUserLocationSilently();
+    await _loadUserPreferences();
+    if (mounted) {
+      setState(() {
+        _matchesStream = _createMatchesStream();
+      });
+    }
   }
 
   void _showSortBottomSheet() {
-    bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color sheetTextColor = isDark ? Colors.white : const Color(0xFF0F172A);
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+      backgroundColor: Colors.transparent,
       builder: (context) {
-        Color sheetTextColor = isDark ? Colors.white : Colors.black87;
-
-        return Container(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    "Sort Matches By",
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: sheetTextColor,
-                    ),
+        return ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+            child: Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? const Color(0xFF0F172A).withValues(alpha: 0.88)
+                    : Colors.white.withValues(alpha: 0.90),
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(28)),
+                border: Border(
+                  top: BorderSide(
+                    color: Colors.white.withValues(alpha: isDark ? 0.2 : 0.9),
                   ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: Icon(Icons.close, color: sheetTextColor),
+                ),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Sort Matches By',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: sheetTextColor,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(context),
+                        icon: Icon(Icons.close_rounded, color: sheetTextColor),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  _buildSortOption(
+                    'Newest Posted',
+                    MatchSort.newest,
+                    Icons.new_releases_outlined,
+                    sheetTextColor,
+                  ),
+                  _buildSortOption(
+                    'Oldest Posted',
+                    MatchSort.oldest,
+                    Icons.history_rounded,
+                    sheetTextColor,
+                  ),
+                  Divider(color: Colors.grey.withValues(alpha: 0.25)),
+                  _buildSortOption(
+                    'Soonest Match',
+                    MatchSort.soonest,
+                    Icons.access_time_rounded,
+                    sheetTextColor,
+                  ),
+                  _buildSortOption(
+                    'Latest Match',
+                    MatchSort.latest,
+                    Icons.calendar_month_rounded,
+                    sheetTextColor,
+                  ),
+                  Divider(color: Colors.grey.withValues(alpha: 0.25)),
+                  _buildSortOption(
+                    'Most Open Slots',
+                    MatchSort.mostSlots,
+                    Icons.people_outline_rounded,
+                    sheetTextColor,
+                  ),
+                  _buildSortOption(
+                    'Nearly Full',
+                    MatchSort.leastSlots,
+                    Icons.group_add_rounded,
+                    sheetTextColor,
+                  ),
+                  Divider(color: Colors.grey.withValues(alpha: 0.25)),
+                  _buildSortOption(
+                    'Nearest First',
+                    MatchSort.nearest,
+                    Icons.near_me_rounded,
+                    sheetTextColor,
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-
-              _buildSortOption(
-                context,
-                "Newest Posted",
-                MatchSort.newest,
-                Icons.new_releases_outlined,
-                sheetTextColor,
-              ),
-              _buildSortOption(
-                context,
-                "Oldest Posted",
-                MatchSort.oldest,
-                Icons.history,
-                sheetTextColor,
-              ),
-              const Divider(color: Colors.grey),
-
-              _buildSortOption(
-                context,
-                "Soonest Match",
-                MatchSort.soonest,
-                Icons.access_time,
-                sheetTextColor,
-              ),
-              _buildSortOption(
-                context,
-                "Latest Match",
-                MatchSort.latest,
-                Icons.calendar_month,
-                sheetTextColor,
-              ),
-              const Divider(color: Colors.grey),
-
-              _buildSortOption(
-                context,
-                "Most Open Slots",
-                MatchSort.mostSlots,
-                Icons.people_outline,
-                sheetTextColor,
-              ),
-              _buildSortOption(
-                context,
-                "Nearly Full",
-                MatchSort.leastSlots,
-                Icons.group_add,
-                sheetTextColor,
-              ),
-            ],
+            ),
           ),
         );
       },
     );
   }
 
+  Future<void> _cycleRadiusFilter() async {
+    if (_userLatLng == null) {
+      await _requestUserLocation();
+      if (_userLatLng == null) return;
+    }
+    setState(() {
+      if (_maxRadiusKm == null) {
+        _maxRadiusKm = 5;
+      } else if (_maxRadiusKm == 5) {
+        _maxRadiusKm = 10;
+      } else if (_maxRadiusKm == 10) {
+        _maxRadiusKm = 25;
+      } else {
+        _maxRadiusKm = null;
+      }
+    });
+  }
+
   Widget _buildSortOption(
-    BuildContext context,
     String label,
     MatchSort sortValue,
     IconData icon,
     Color baseColor,
   ) {
-    bool isSelected = _currentSort == sortValue;
+    final bool isSelected = _currentSort == sortValue;
     return InkWell(
       onTap: () {
         setState(() => _currentSort = sortValue);
         Navigator.pop(context);
       },
+      borderRadius: BorderRadius.circular(14),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
         child: Row(
           children: [
             Icon(
               icon,
               color: isSelected
-                  ? const Color(0xFF00C9A7)
-                  : baseColor.withValues(alpha: 0.5),
+                  ? AppTheme.accentDeep
+                  : baseColor.withValues(alpha: 0.55),
             ),
-            const SizedBox(width: 15),
+            const SizedBox(width: 14),
             Text(
               label,
               style: TextStyle(
-                fontSize: 16,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                color: isSelected ? const Color(0xFF00C9A7) : baseColor,
+                fontSize: 15.5,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                color: isSelected ? AppTheme.accentDeep : baseColor,
               ),
             ),
             const Spacer(),
-            if (isSelected) const Icon(Icons.check, color: Color(0xFF00C9A7)),
+            if (isSelected)
+              const Icon(Icons.check_circle_rounded, color: AppTheme.accent),
           ],
         ),
       ),
@@ -228,516 +387,927 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    final Color bgColor = Theme.of(context).scaffoldBackgroundColor;
-    final Color cardColor = Theme.of(context).cardTheme.color ?? Colors.white;
-    final Color textColor = isDark ? Colors.white : Colors.black87;
-    final String currentUserId = FirebaseAuth.instance.currentUser?.uid ?? "";
+    final Color textColor = isDark ? Colors.white : const Color(0xFF0F172A);
 
     return Scaffold(
-      backgroundColor: bgColor,
-      body: RefreshIndicator(
-        onRefresh: _handleRefresh,
-        color: const Color(0xFF00C9A7),
-        backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
-        edgeOffset: 280.0,
-
-        child: CustomScrollView(
-          slivers: [
-            SliverAppBar(
-              pinned: true,
-              floating: true,
-              snap: true,
-              elevation: 0,
-              backgroundColor: const Color(0xFF00509D),
-              expandedHeight: 60,
-              flexibleSpace: Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [Color(0xFF00509D), Color(0xFF003060)],
-                  ),
-                ),
-              ),
-              title: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Icon(
-                      Icons.sports_handball,
-                      color: Colors.white,
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  const Text(
-                    "SportMatch UMT",
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 20,
-                    ),
-                  ),
-                ],
-              ),
-              actions: [
-                StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('notifications')
-                      .where('recipientId', isEqualTo: currentUserId)
-                      .where('isRead', isEqualTo: false)
-                      .snapshots(),
-                  builder: (context, snapshot) {
-                    int unreadCount = 0;
-                    if (snapshot.hasData) {
-                      unreadCount = snapshot.data!.docs.length;
-                    }
-
-                    return Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        IconButton(
-                          icon: const Icon(
-                            Icons.notifications_outlined,
-                            color: Colors.white,
-                            size: 28,
+      body: LiquidGlassBackground(
+        child: RefreshIndicator(
+          onRefresh: _handleRefresh,
+          color: AppTheme.accent,
+          backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+          edgeOffset: 120.0,
+          child: CustomScrollView(
+            slivers: [
+              // Frosted Liquid Glass App Bar
+              SliverAppBar(
+                pinned: true,
+                floating: false,
+                snap: false,
+                elevation: 0,
+                automaticallyImplyLeading: false,
+                backgroundColor: Colors.transparent,
+                flexibleSpace: ClipRRect(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xFF070B14).withValues(alpha: 0.65)
+                            : Colors.white.withValues(alpha: 0.55),
+                        border: Border(
+                          bottom: BorderSide(
+                            color: Colors.white
+                                .withValues(alpha: isDark ? 0.10 : 0.75),
                           ),
-                          onPressed: () {
-                            Navigator.push(
-                              context,
-                              FancyRoute(page: const NotificationScreen()),
-                            );
-                          },
                         ),
-                        if (unreadCount > 0)
-                          Positioned(
-                            right: 11,
-                            top: 11,
-                            child: Container(
-                              padding: const EdgeInsets.all(2),
-                              decoration: BoxDecoration(
-                                color: Colors.red,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: Colors.white,
-                                  width: 1.5,
-                                ),
-                              ),
-                              constraints: const BoxConstraints(
-                                minWidth: 16,
-                                minHeight: 16,
-                              ),
-                              child: Text(
-                                unreadCount > 9 ? '9+' : '$unreadCount',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-                const SizedBox(width: 10),
-              ],
-              automaticallyImplyLeading: false,
-            ),
-
-            SliverToBoxAdapter(
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 15, 16, 25),
-                decoration: BoxDecoration(
-                  color: cardColor,
-                  borderRadius: const BorderRadius.vertical(
-                    bottom: Radius.circular(25),
+                      ),
+                    ),
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: isDark
-                          ? Colors.black26
-                          : Colors.black.withValues(alpha: 0.05),
-                      blurRadius: 15,
-                      offset: const Offset(0, 5),
+                ),
+                title: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        gradient: AppTheme.accentGradient,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(
+                        Icons.sports_handball_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      'SportMatch',
+                      style: TextStyle(
+                        color: textColor,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 20,
+                        letterSpacing: -0.4,
+                      ),
                     ),
                   ],
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    TextField(
-                      controller: _searchController,
-                      style: TextStyle(color: textColor),
-                      onChanged: (value) => setState(() => searchQuery = value),
-                      decoration: InputDecoration(
-                        hintText: 'Search games or sports...',
-                        hintStyle: TextStyle(color: Colors.grey[400]),
-                        prefixIcon: const Icon(
-                          Icons.search,
-                          color: Color(0xFF00509D),
-                        ),
-                        filled: true,
-                        fillColor: isDark
-                            ? Colors.grey[800]
-                            : const Color(0xFFF5F7FA),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(15),
-                          borderSide: BorderSide.none,
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(vertical: 0),
-                      ),
+                actions: [
+                  IconButton(
+                    tooltip: 'Scan Match QR',
+                    icon: Icon(
+                      Icons.qr_code_scanner_rounded,
+                      color: textColor,
+                      size: 24,
                     ),
-                    const SizedBox(height: 15),
-
-                    Row(
-                      children: [
-                        _buildDateChip('Anytime'),
-                        const SizedBox(width: 8),
-                        _buildDateChip('Today'),
-
-                        const Spacer(),
-
-                        GestureDetector(
-                          onTap: () =>
-                              setState(() => hideFullGames = !hideFullGames),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: hideFullGames
-                                  ? const Color(0xFF00C9A7).withValues(alpha: 0.1)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: hideFullGames
-                                    ? const Color(0xFF00C9A7)
-                                    : (isDark
-                                          ? Colors.grey[700]!
-                                          : Colors.grey.shade300),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  hideFullGames
-                                      ? Icons.check_circle
-                                      : Icons.circle_outlined,
-                                  size: 18,
-                                  color: hideFullGames
-                                      ? const Color(0xFF00C9A7)
-                                      : (isDark
-                                            ? Colors.grey[400]
-                                            : Colors.grey),
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  "Hide Full",
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color: hideFullGames
-                                        ? const Color(0xFF00C9A7)
-                                        : (isDark
-                                              ? Colors.grey[400]
-                                              : Colors.grey[800]),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-
-                        const SizedBox(width: 8),
-
-                        InkWell(
-                          onTap: _showSortBottomSheet,
-                          borderRadius: BorderRadius.circular(10),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? Colors.grey[800]
-                                  : Colors.grey[100],
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: isDark
-                                    ? Colors.transparent
-                                    : Colors.grey.shade300,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.tune,
-                                  size: 16,
-                                  color: isDark
-                                      ? Colors.white
-                                      : Colors.grey[700],
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  "Sort",
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: isDark
-                                        ? Colors.white
-                                        : Colors.grey[800],
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        FancyRoute(page: const QrScannerScreen()),
+                      );
+                    },
+                  ),
+                  IconButton(
+                    tooltip: _showMapView ? 'List View' : 'Map View',
+                    icon: Icon(
+                      _showMapView
+                          ? Icons.view_list_rounded
+                          : Icons.map_outlined,
+                      color: textColor,
+                      size: 25,
                     ),
+                    onPressed: () {
+                      setState(() {
+                        _showMapView = !_showMapView;
+                        _selectedMapMatch = null;
+                      });
+                    },
+                  ),
+                  StreamBuilder<QuerySnapshot>(
+                    stream: _notificationsStream,
+                    builder: (context, snapshot) {
+                      final int unreadCount =
+                          snapshot.hasData ? snapshot.data!.docs.length : 0;
 
-                    const SizedBox(height: 15),
-
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
+                      return Stack(
+                        alignment: Alignment.center,
                         children: [
-                          _buildSportChip('All', Icons.grid_view),
-                          _buildSportChip('Futsal', Icons.sports_soccer),
-                          _buildSportChip('Football', Icons.sports_soccer),
-                          _buildSportChip('Badminton', Icons.sports_tennis),
-                          _buildSportChip(
-                            'Basketball',
-                            Icons.sports_basketball,
+                          IconButton(
+                            icon: Icon(
+                              Icons.notifications_outlined,
+                              color: textColor,
+                              size: 26,
+                            ),
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                FancyRoute(page: const NotificationScreen()),
+                              );
+                            },
                           ),
-                          _buildSportChip('Ping Pong', Icons.sports_tennis),
-                          _buildSportChip('Rugby', Icons.sports_rugby),
-                          _buildSportChip('Chess', Icons.extension),
-                          _buildSportChip('Hockey', Icons.sports_hockey),
-                          _buildSportChip('Tennis', Icons.sports_tennis),
-                          _buildSportChip('Others', Icons.sports_handball),
+                          if (unreadCount > 0)
+                            Positioned(
+                              right: 10,
+                              top: 10,
+                              child: Container(
+                                padding: const EdgeInsets.all(3),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.danger,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 1.5,
+                                  ),
+                                ),
+                                constraints: const BoxConstraints(
+                                  minWidth: 16,
+                                  minHeight: 16,
+                                ),
+                                child: Text(
+                                  unreadCount > 9 ? '9+' : '$unreadCount',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ),
+
+              if (_userGender != null && _userGender!.isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: LiquidGlassCard(
+                      borderRadius: 20,
+                      padding: const EdgeInsets.all(14),
+                      tintColor: AppTheme.warning,
+                      onTap: () async {
+                        await Navigator.push(
+                          context,
+                          FancyRoute(
+                            page: EditProfileScreen(
+                              currentName:
+                                  (_userProfileData['name'] ?? '').toString(),
+                              currentPhone:
+                                  (_userProfileData['phone'] ?? '').toString(),
+                              currentBio:
+                                  (_userProfileData['bio'] ?? '').toString(),
+                              currentPhotoUrl:
+                                  (_userProfileData['photoUrl'] ?? '')
+                                      .toString(),
+                              currentEmail:
+                                  (_userProfileData['email'] ?? '').toString(),
+                              currentGender: _userGender ?? '',
+                              currentFavoriteSports: _favoriteSports,
+                            ),
+                          ),
+                        );
+                        await _loadUserPreferences();
+                      },
+                      child: const Row(
+                        children: [
+                          Icon(
+                            Icons.wc_rounded,
+                            color: AppTheme.warning,
+                          ),
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Complete your profile: Set your gender to host or join matches.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          Icon(Icons.chevron_right_rounded),
                         ],
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
 
-            StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('matches')
-                  .snapshots(),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return SliverPadding(
+              // Search & Filters Glass Dock
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                  child: LiquidGlassCard(
+                    borderRadius: 26,
                     padding: const EdgeInsets.all(16),
-                    sliver: SliverList(
-                      delegate: SliverChildBuilderDelegate(
-                        (context, index) => const SkeletonMatchCard(),
-                        childCount: 6,
-                      ),
-                    ),
-                  );
-                }
-
-                Widget emptyContent = SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
                     child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(
-                          Icons.sports_soccer_outlined,
-                          size: 80,
-                          color: Colors.grey[300],
-                        ),
-                        const SizedBox(height: 15),
-                        Text(
-                          "No matches found.",
-                          style: TextStyle(
-                            color: Colors.grey[500],
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
+                        TextField(
+                          controller: _searchController,
+                          style: TextStyle(color: textColor),
+                          onChanged: _onSearchChanged,
+                          decoration: InputDecoration(
+                            hintText: 'Search games, venues, or sports...',
+                            prefixIcon: Icon(
+                              Icons.search_rounded,
+                              color: isDark
+                                  ? AppTheme.primaryDarkMode
+                                  : AppTheme.primary,
+                            ),
+                            contentPadding:
+                                const EdgeInsets.symmetric(vertical: 12),
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          "Why not create the first one?",
-                          style: TextStyle(
-                            color: Colors.grey[400],
-                            fontSize: 14,
+                        const SizedBox(height: 12),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              _buildDateChip('Anytime'),
+                              const SizedBox(width: 6),
+                              _buildDateChip('Today'),
+                              const SizedBox(width: 6),
+                              _buildDateChip('Tomorrow'),
+                              const SizedBox(width: 6),
+                              GestureDetector(
+                                onTap: () => setState(
+                                  () => hideFullGames = !hideFullGames,
+                                ),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: hideFullGames
+                                        ? AppTheme.accent.withValues(alpha: 0.16)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: hideFullGames
+                                          ? AppTheme.accent
+                                          : Colors.grey.withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        hideFullGames
+                                            ? Icons.check_circle_rounded
+                                            : Icons.circle_outlined,
+                                        size: 15,
+                                        color: hideFullGames
+                                            ? AppTheme.accentDeep
+                                            : Colors.grey,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        'Open',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: hideFullGames
+                                              ? AppTheme.accentDeep
+                                              : textColor.withValues(alpha: 0.7),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              GestureDetector(
+                                onTap: () => setState(
+                                  () => freeOnly = !freeOnly,
+                                ),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: freeOnly
+                                        ? AppTheme.accent.withValues(alpha: 0.16)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: freeOnly
+                                          ? AppTheme.accent
+                                          : Colors.grey.withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        freeOnly
+                                            ? Icons.check_circle_rounded
+                                            : Icons.payments_outlined,
+                                        size: 15,
+                                        color: freeOnly
+                                            ? AppTheme.accentDeep
+                                            : Colors.grey,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        'Free',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: freeOnly
+                                              ? AppTheme.accentDeep
+                                              : textColor.withValues(alpha: 0.7),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              GestureDetector(
+                                onTap: () => setState(
+                                  () => eligibleOnly = !eligibleOnly,
+                                ),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: eligibleOnly
+                                        ? AppTheme.accent.withValues(alpha: 0.16)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: eligibleOnly
+                                          ? AppTheme.accent
+                                          : Colors.grey.withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        eligibleOnly
+                                            ? Icons.check_circle_rounded
+                                            : Icons.wc_rounded,
+                                        size: 15,
+                                        color: eligibleOnly
+                                            ? AppTheme.accentDeep
+                                            : Colors.grey,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        'Eligible',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: eligibleOnly
+                                              ? AppTheme.accentDeep
+                                              : textColor.withValues(alpha: 0.7),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              GestureDetector(
+                                onTap: _cycleRadiusFilter,
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: _maxRadiusKm != null
+                                        ? AppTheme.primary.withValues(alpha: 0.14)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: _maxRadiusKm != null
+                                          ? AppTheme.primary
+                                          : Colors.grey.withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.radar_rounded,
+                                        size: 15,
+                                        color: _maxRadiusKm != null
+                                            ? (isDark
+                                                ? AppTheme.primaryDarkMode
+                                                : AppTheme.primary)
+                                            : Colors.grey,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        _maxRadiusKm == null
+                                            ? 'Radius'
+                                            : '≤ ${_maxRadiusKm!.toInt()} km',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: _maxRadiusKm != null
+                                              ? (isDark
+                                                  ? AppTheme.primaryDarkMode
+                                                  : AppTheme.primary)
+                                              : textColor.withValues(alpha: 0.7),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              InkWell(
+                                onTap: _showSortBottomSheet,
+                                borderRadius: BorderRadius.circular(14),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.08)
+                                        : Colors.white.withValues(alpha: 0.7),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: Colors.grey.withValues(alpha: 0.3),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.tune_rounded,
+                                        size: 15,
+                                        color: textColor,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        'Sort',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: textColor,
+                                          fontSize: 11.5,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 25),
+                        const SizedBox(height: 12),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              _buildSportChip('All', Icons.grid_view_rounded),
+                              _buildSportChip(
+                                'For You',
+                                Icons.favorite_rounded,
+                              ),
+                              ...SportAssets.sports.map(
+                                (sport) => _buildSportChip(
+                                  sport,
+                                  _iconForSport(sport),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                   ),
-                );
+                ),
+              ),
 
-                if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                  return emptyContent;
-                }
-
-                var allMatches = snapshot.data!.docs
-                    .map((doc) => MatchModel.fromFirestore(doc))
-                    .toList();
-
-                var displayedMatches = allMatches.where((match) {
-                  bool matchesCategory =
-                      (selectedCategory == 'All') ||
-                      (match.sport == selectedCategory);
-
-                  bool matchesSearch =
-                      searchQuery.isEmpty ||
-                      match.title.toLowerCase().contains(
-                        searchQuery.toLowerCase(),
-                      ) ||
-                      match.sport.toLowerCase().contains(
-                        searchQuery.toLowerCase(),
-                      );
-
-                  bool matchesFull =
-                      !hideFullGames ||
-                      (match.currentPlayers < match.totalSlots);
-
-                  // --- FIX: EXACT TIME COMPARISON ---
-                  bool matchesDate = true;
-                  DateTime? matchDate = _parseMatchDate(match.time);
-
-                  if (matchDate != null) {
-                    final now = DateTime.now();
-
-                    // 1. If the exact time (Date + Hour + Min) is BEFORE now, hide it.
-                    if (matchDate.isBefore(now)) {
-                      return false;
-                    }
-
-                    // 2. Chip Logic (Today vs Tomorrow)
-                    if (selectedDate == 'Today') {
-                      matchesDate = _isSameDay(matchDate, now);
-                    } else if (selectedDate == 'Tomorrow') {
-                      matchesDate = _isSameDay(
-                        matchDate,
-                        now.add(const Duration(days: 1)),
-                      );
-                    }
-                  }
-                  // ----------------------------------
-
-                  return matchesCategory &&
-                      matchesSearch &&
-                      matchesFull &&
-                      matchesDate;
-                }).toList();
-
-                displayedMatches.sort((a, b) {
-                  switch (_currentSort) {
-                    case MatchSort.newest:
-                      return 0;
-                    case MatchSort.oldest:
-                      return 0;
-                    case MatchSort.soonest:
-                      DateTime? dateA =
-                          _parseMatchDate(a.time) ?? DateTime(2099);
-                      DateTime? dateB =
-                          _parseMatchDate(b.time) ?? DateTime(2099);
-                      return dateA.compareTo(dateB);
-                    case MatchSort.latest:
-                      DateTime? dateA =
-                          _parseMatchDate(a.time) ?? DateTime(1970);
-                      DateTime? dateB =
-                          _parseMatchDate(b.time) ?? DateTime(1970);
-                      return dateB.compareTo(dateA);
-                    case MatchSort.mostSlots:
-                      int slotsA = a.totalSlots - a.currentPlayers;
-                      int slotsB = b.totalSlots - b.currentPlayers;
-                      return slotsB.compareTo(slotsA);
-                    case MatchSort.leastSlots:
-                      int slotsA = a.totalSlots - a.currentPlayers;
-                      int slotsB = b.totalSlots - b.currentPlayers;
-                      return slotsA.compareTo(slotsB);
-                  }
-                });
-
-                if (displayedMatches.isEmpty) {
-                  return emptyContent;
-                }
-
-                return SliverPadding(
-                  padding: const EdgeInsets.all(16),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate((context, index) {
-                      return TweenAnimationBuilder<double>(
-                        tween: Tween(begin: 0.0, end: 1.0),
-                        curve: Curves.easeOutQuad,
-                        duration: Duration(
-                          milliseconds: 400 + (index * 100).clamp(0, 600),
+              // Matches Feed
+              StreamBuilder<QuerySnapshot>(
+                stream: _matchesStream,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 40, bottom: 110),
+                        child: StreamErrorState(
+                          message:
+                              'Could not load matches. Check your connection.',
+                          onRetry: () => setState(() {}),
                         ),
-                        builder: (context, value, child) {
-                          return Transform.translate(
-                            offset: Offset(0, 50 * (1 - value)),
-                            child: Opacity(opacity: value, child: child),
-                          );
-                        },
-                        child: MatchCard(match: displayedMatches[index]),
+                      ),
+                    );
+                  }
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 110),
+                      sliver: SliverList(
+                        delegate: SliverChildBuilderDelegate(
+                          (context, index) => const SkeletonMatchCard(),
+                          childCount: 5,
+                        ),
+                      ),
+                    );
+                  }
+
+                  final Widget emptyContent = SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 320,
+                      child: Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.sports_soccer_outlined,
+                              size: 72,
+                              color: Colors.grey.withValues(alpha: 0.45),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'No matches found',
+                              style: TextStyle(
+                                color: textColor.withValues(alpha: 0.7),
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Tap + to host the first game!',
+                              style: TextStyle(
+                                color: textColor.withValues(alpha: 0.5),
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+
+                  if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                    return emptyContent;
+                  }
+
+                  final List<MatchModel> allMatches = [];
+                  for (final doc in snapshot.data!.docs) {
+                    try {
+                      allMatches.add(MatchModel.fromFirestore(doc));
+                    } catch (e) {
+                      debugPrint('Skipping malformed match ${doc.id}: $e');
+                    }
+                  }
+
+                  return ValueListenableBuilder<String>(
+                    valueListenable: _searchQueryNotifier,
+                    builder: (context, searchQuery, _) {
+                      final lowerQuery = searchQuery.toLowerCase();
+                      final displayedMatches = allMatches.where((match) {
+                        if (_blockedUserIds.contains(match.hostId)) {
+                          return false;
+                        }
+
+                        final bool matchesCategory;
+                        if (selectedCategory == 'All') {
+                          matchesCategory = true;
+                        } else if (selectedCategory == 'For You') {
+                          matchesCategory = _favoriteSports.isEmpty ||
+                              _favoriteSports.contains(match.sport);
+                        } else {
+                          matchesCategory = match.sport == selectedCategory;
+                        }
+
+                        final bool matchesSearch = lowerQuery.isEmpty ||
+                            match.title.toLowerCase().contains(lowerQuery) ||
+                            match.sport.toLowerCase().contains(lowerQuery) ||
+                            match.venue.toLowerCase().contains(lowerQuery);
+
+                        final bool matchesFull = !hideFullGames ||
+                            (match.currentPlayers < match.totalSlots);
+
+                        final bool matchesFree =
+                            !freeOnly || match.feePerPlayer <= 0;
+
+                        bool matchesEligible = true;
+                        if (eligibleOnly &&
+                            _userGender != null &&
+                            _userGender!.isNotEmpty) {
+                          if (match.allowedGender == 'Male Only') {
+                            matchesEligible = _userGender == 'Male';
+                          } else if (match.allowedGender == 'Female Only') {
+                            matchesEligible = _userGender == 'Female';
+                          }
+                        }
+
+                        bool matchesRadius = true;
+                        if (_maxRadiusKm != null) {
+                          final distM = _distanceMetersFor(match);
+                          matchesRadius =
+                              distM != null && distM <= (_maxRadiusKm! * 1000);
+                        }
+
+                        bool matchesDate = true;
+                        final DateTime? matchDate = match.effectiveDateTime;
+                        if (matchDate != null) {
+                          final now = DateTime.now();
+                          if (matchDate.isBefore(now)) {
+                            return false;
+                          }
+                          if (selectedDate == 'Today') {
+                            matchesDate =
+                                MatchDateUtils.isSameDay(matchDate, now);
+                          } else if (selectedDate == 'Tomorrow') {
+                            matchesDate = MatchDateUtils.isSameDay(
+                              matchDate,
+                              now.add(const Duration(days: 1)),
+                            );
+                          }
+                        }
+
+                        return matchesCategory &&
+                            matchesSearch &&
+                            matchesFull &&
+                            matchesFree &&
+                            matchesEligible &&
+                            matchesRadius &&
+                            matchesDate;
+                      }).toList();
+
+                      displayedMatches.sort((a, b) {
+                        switch (_currentSort) {
+                          case MatchSort.newest:
+                            final createdA = a.createdAt ?? DateTime(1970);
+                            final createdB = b.createdAt ?? DateTime(1970);
+                            return createdB.compareTo(createdA);
+                          case MatchSort.oldest:
+                            final createdA = a.createdAt ?? DateTime(2099);
+                            final createdB = b.createdAt ?? DateTime(2099);
+                            return createdA.compareTo(createdB);
+                          case MatchSort.soonest:
+                            final dateA =
+                                a.effectiveDateTime ?? DateTime(2099);
+                            final dateB =
+                                b.effectiveDateTime ?? DateTime(2099);
+                            return dateA.compareTo(dateB);
+                          case MatchSort.latest:
+                            final dateA =
+                                a.effectiveDateTime ?? DateTime(1970);
+                            final dateB =
+                                b.effectiveDateTime ?? DateTime(1970);
+                            return dateB.compareTo(dateA);
+                          case MatchSort.mostSlots:
+                            final slotsA = a.totalSlots - a.currentPlayers;
+                            final slotsB = b.totalSlots - b.currentPlayers;
+                            return slotsB.compareTo(slotsA);
+                          case MatchSort.leastSlots:
+                            final slotsA = a.totalSlots - a.currentPlayers;
+                            final slotsB = b.totalSlots - b.currentPlayers;
+                            return slotsA.compareTo(slotsB);
+                          case MatchSort.nearest:
+                            final distA =
+                                _distanceMetersFor(a) ?? double.infinity;
+                            final distB =
+                                _distanceMetersFor(b) ?? double.infinity;
+                            return distA.compareTo(distB);
+                        }
+                      });
+
+                      if (displayedMatches.isEmpty) {
+                        return emptyContent;
+                      }
+
+                      if (_showMapView) {
+                        return SliverToBoxAdapter(
+                          child: _buildMapView(displayedMatches),
+                        );
+                      }
+
+                      return SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 110),
+                        sliver: SliverList(
+                          delegate: SliverChildBuilderDelegate(
+                            (context, index) {
+                              final match = displayedMatches[index];
+                              return MatchCard(
+                                match: match,
+                                distanceLabel: _distanceLabelFor(match),
+                              );
+                            },
+                            childCount: displayedMatches.length,
+                          ),
+                        ),
                       );
-                    }, childCount: displayedMatches.length),
-                  ),
-                );
-              },
-            ),
-          ],
+                    },
+                  );
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
+  Widget _buildMapView(List<MatchModel> matches) {
+    final mappableMatches = matches
+        .where((m) => m.latitude != null && m.longitude != null)
+        .toList();
+
+    final LatLng initialCenter = _userLatLng ??
+        (mappableMatches.isNotEmpty
+            ? LatLng(
+                mappableMatches.first.latitude!,
+                mappableMatches.first.longitude!,
+              )
+            : const LatLng(
+                AppConfig.defaultLatitude,
+                AppConfig.defaultLongitude,
+              ));
+
+    final Set<Marker> markers = mappableMatches.map((match) {
+      return Marker(
+        markerId: MarkerId(match.id),
+        position: LatLng(match.latitude!, match.longitude!),
+        infoWindow: InfoWindow(
+          title: '${match.sport}: ${match.title}',
+          snippet: '${match.venue} • ${match.currentPlayers}/${match.totalSlots}',
+        ),
+        onTap: () {
+          setState(() => _selectedMapMatch = match);
+        },
+      );
+    }).toSet();
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 110),
+      child: Column(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(26),
+            child: SizedBox(
+              height: 410,
+              child: Stack(
+                children: [
+                  GoogleMap(
+                    initialCameraPosition: CameraPosition(
+                      target: initialCenter,
+                      zoom: 15,
+                    ),
+                    markers: markers,
+                    myLocationEnabled: _userLatLng != null,
+                    myLocationButtonEnabled: _userLatLng != null,
+                    zoomControlsEnabled: false,
+                    gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+                      Factory<OneSequenceGestureRecognizer>(
+                        EagerGestureRecognizer.new,
+                      ),
+                    },
+                    onTap: (_) {
+                      if (_selectedMapMatch != null) {
+                        setState(() => _selectedMapMatch = null);
+                      }
+                    },
+                  ),
+                  if (mappableMatches.isEmpty)
+                    Positioned(
+                      top: 14,
+                      left: 14,
+                      right: 14,
+                      child: LiquidGlassCard(
+                        borderRadius: 16,
+                        enableBlur: true,
+                        padding: const EdgeInsets.all(12),
+                        child: const Text(
+                          'No matches with map coordinates right now.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                  if (_userLatLng == null)
+                    Positioned(
+                      bottom: 14,
+                      right: 14,
+                      child: LiquidGlassCard(
+                        borderRadius: 18,
+                        enableBlur: true,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        onTap: _requestUserLocation,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.my_location_rounded,
+                              size: 18,
+                              color: Theme.of(context).brightness ==
+                                      Brightness.dark
+                                  ? AppTheme.primaryDarkMode
+                                  : AppTheme.primary,
+                            ),
+                            const SizedBox(width: 8),
+                            const Text(
+                              'Use My Location',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (_selectedMapMatch != null) ...[
+            const SizedBox(height: 12),
+            MatchCard(
+              match: _selectedMapMatch!,
+              distanceLabel: _distanceLabelFor(_selectedMapMatch!),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildDateChip(String label) {
-    bool isSelected = selectedDate == label;
-    bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final bool isSelected = selectedDate == label;
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
 
     return GestureDetector(
       onTap: () => setState(() => selectedDate = label),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
           color: isSelected
-              ? const Color(0xFF00C9A7).withValues(alpha: 0.2)
+              ? (isDark
+                  ? AppTheme.accent.withValues(alpha: 0.22)
+                  : AppTheme.primary.withValues(alpha: 0.08))
               : Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: isSelected
-                ? const Color(0xFF00C9A7)
-                : (isDark ? Colors.grey[700]! : Colors.grey[300]!),
+                ? (isDark ? AppTheme.accent : AppTheme.primary)
+                : (isDark
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : AppTheme.lightBorder),
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
             color: isSelected
-                ? const Color(0xFF00C9A7)
-                : (isDark ? Colors.grey[400] : Colors.grey[600]),
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-            fontSize: 12,
+                ? (isDark ? AppTheme.accent : AppTheme.primary)
+                : (isDark ? Colors.white70 : AppTheme.lightSubtext),
+            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+            fontSize: 11.5,
           ),
         ),
       ),
     );
   }
 
+  IconData _iconForSport(String sport) {
+    switch (sport) {
+      case 'Futsal':
+      case 'Football':
+        return Icons.sports_soccer;
+      case 'Badminton':
+      case 'Ping Pong':
+      case 'Tennis':
+        return Icons.sports_tennis;
+      case 'Basketball':
+        return Icons.sports_basketball;
+      case 'Rugby':
+        return Icons.sports_rugby;
+      case 'Chess':
+        return Icons.extension;
+      case 'Hockey':
+        return Icons.sports_hockey;
+      default:
+        return Icons.sports_handball;
+    }
+  }
+
   Widget _buildSportChip(String label, IconData icon) {
-    bool isSelected = selectedCategory == label;
-    bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final bool isSelected = selectedCategory == label;
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Padding(
       padding: const EdgeInsets.only(right: 8),
@@ -745,14 +1315,20 @@ class _HomeScreenState extends State<HomeScreen> {
         onTap: () => setState(() => selectedCategory = label),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
           decoration: BoxDecoration(
-            color: isSelected ? const Color(0xFF00509D) : Colors.transparent,
-            borderRadius: BorderRadius.circular(20),
+            color: isSelected
+                ? (isDark ? AppTheme.accent : AppTheme.primary)
+                : (isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : const Color(0xFFF6F5F2)),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: isSelected
-                  ? const Color(0xFF00509D)
-                  : (isDark ? Colors.grey[700]! : Colors.grey.shade300),
+                  ? Colors.transparent
+                  : (isDark
+                      ? Colors.white.withValues(alpha: 0.10)
+                      : AppTheme.lightBorder),
             ),
           ),
           child: Row(
@@ -760,17 +1336,21 @@ class _HomeScreenState extends State<HomeScreen> {
               if (label != 'All') ...[
                 Icon(
                   icon,
-                  size: 16,
-                  color: isSelected ? Colors.white : Colors.grey[500],
+                  size: 15,
+                  color: isSelected
+                      ? Colors.white
+                      : (isDark ? Colors.white60 : const Color(0xFF475569)),
                 ),
                 const SizedBox(width: 6),
               ],
               Text(
                 label,
                 style: TextStyle(
-                  color: isSelected ? Colors.white : Colors.grey[600],
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                  fontSize: 13,
+                  color: isSelected
+                      ? Colors.white
+                      : (isDark ? Colors.white70 : const Color(0xFF334155)),
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  fontSize: 12.5,
                 ),
               ),
             ],

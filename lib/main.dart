@@ -1,27 +1,93 @@
 // File: lib/main.dart
-import 'package:flutter/material.dart';
+import 'dart:async';
+import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:shared_preferences/shared_preferences.dart'; // <--- IMPORT THIS
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'splash_screen.dart';
+import 'services/push_notification_service.dart';
+import 'services/reminder_service.dart';
+import 'theme/app_theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp();
 
-  // 1. LOAD SAVED THEME
-  final prefs = await SharedPreferences.getInstance();
-  final bool isDark = prefs.getBool('isDarkMode') ?? false; // Default to Light (false)
+  // Friendly fallback UI if any widget throws during build in release mode.
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    return Material(
+      color: AppTheme.lightBg,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.error_outline_rounded,
+                size: 48,
+                color: AppTheme.danger,
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Something went wrong',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                kDebugMode
+                    ? details.exceptionAsString()
+                    : 'Please restart or try again.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.grey),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  };
 
-  // 2. APPLY SAVED THEME
-  SportMatchApp.themeNotifier.value = isDark ? ThemeMode.dark : ThemeMode.light;
+  try {
+    await Firebase.initializeApp();
 
-  // 3. LISTEN FOR CHANGES (Auto-Save)
-  // Whenever the theme changes, this code runs to save it to storage
-  SportMatchApp.themeNotifier.addListener(() async {
+    // Record uncaught Flutter & async errors in release/profile builds.
+    if (!kDebugMode) {
+      FlutterError.onError =
+          FirebaseCrashlytics.instance.recordFlutterFatalError;
+      PlatformDispatcher.instance.onError = (error, stack) {
+        FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
+        return true;
+      };
+    }
+
+    // Initialize FCM & local reminders in background so startup never blocks.
+    unawaited(PushNotificationService.initialize());
+    unawaited(ReminderService.initialize());
+  } catch (e) {
+    debugPrint('Firebase init error: $e');
+  }
+
+  try {
     final prefs = await SharedPreferences.getInstance();
-    final bool isDarkMode = SportMatchApp.themeNotifier.value == ThemeMode.dark;
-    await prefs.setBool('isDarkMode', isDarkMode);
-  });
+    final bool isDark = prefs.getBool('isDarkMode') ?? false;
+    SportMatchApp.themeNotifier.value =
+        isDark ? ThemeMode.dark : ThemeMode.light;
+
+    SportMatchApp.themeNotifier.addListener(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final bool isDarkMode =
+            SportMatchApp.themeNotifier.value == ThemeMode.dark;
+        await prefs.setBool('isDarkMode', isDarkMode);
+      } catch (e) {
+        debugPrint('Theme save error: $e');
+      }
+    });
+  } catch (e) {
+    debugPrint('Theme prefs error: $e');
+  }
 
   runApp(const SportMatchApp());
 }
@@ -29,64 +95,36 @@ void main() async {
 class SportMatchApp extends StatelessWidget {
   const SportMatchApp({super.key});
 
-  // Global Theme Notifier//just want to update repo
-  static final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.light);
+  static final ValueNotifier<ThemeMode> themeNotifier =
+      ValueNotifier(ThemeMode.light);
+
+  static FirebaseAnalyticsObserver? _analyticsObserver() {
+    try {
+      if (Firebase.apps.isEmpty) return null;
+      return FirebaseAnalyticsObserver(analytics: FirebaseAnalytics.instance);
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final observer = _analyticsObserver();
+
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: themeNotifier,
       builder: (context, mode, child) {
         return GestureDetector(
           onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
           child: MaterialApp(
-            title: 'SportMatch UMT',
+            title: 'SportMatch',
             debugShowCheckedModeBanner: false,
-
-            // --- LIGHT THEME ---
-            theme: ThemeData(
-              brightness: Brightness.light,
-              colorScheme: ColorScheme.fromSeed(
-                seedColor: const Color(0xFF00509D), // UMT Blue
-                secondary: const Color(0xFF00C9A7), // Teal
-                surface: const Color(0xFFF8F9FE),   
-              ),
-              useMaterial3: true,
-              scaffoldBackgroundColor: const Color(0xFFF8F9FE),
-              appBarTheme: const AppBarTheme(
-                backgroundColor: Colors.transparent,
-                elevation: 0,
-                iconTheme: IconThemeData(color: Colors.black),
-              ),
-            ),
-
-            // --- DARK THEME ---
-            darkTheme: ThemeData(
-              brightness: Brightness.dark,
-              colorScheme: ColorScheme.fromSeed(
-                brightness: Brightness.dark,
-                seedColor: const Color(0xFF00509D),
-                primary: const Color(0xFF90CAF9),   
-                secondary: const Color(0xFF00C9A7), 
-                surface: const Color(0xFF1E293B),   
-                onSurface: Colors.white,
-              ),
-              useMaterial3: true,
-              scaffoldBackgroundColor: const Color(0xFF0F172A), 
-              appBarTheme: const AppBarTheme(
-                backgroundColor: Colors.transparent,
-                elevation: 0,
-                iconTheme: IconThemeData(color: Colors.white),
-              ),
-              
-              cardTheme: const CardThemeData( 
-                color: Color(0xFF1E293B), 
-                elevation: 4,
-                shadowColor: Colors.black, 
-              ),
-            ),
-
-            themeMode: mode, 
+            navigatorObservers: [
+              ?observer,
+            ],
+            theme: AppTheme.lightTheme,
+            darkTheme: AppTheme.darkTheme,
+            themeMode: mode,
             home: const SplashScreen(),
           ),
         );

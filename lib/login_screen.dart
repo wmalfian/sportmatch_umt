@@ -1,9 +1,11 @@
 // File: lib/login_screen.dart
 import 'package:flutter/material.dart';
 import 'register_screen.dart';
-import 'main_layout.dart'; 
+import 'main_layout.dart';
 import 'forgot_password_screen.dart';
 import 'auth_service.dart';
+import 'theme/app_theme.dart';
+import 'widgets/liquid_glass.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -15,157 +17,275 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  
+
   bool _isLoading = false;
-  bool _isPasswordVisible = false; // 1. Added State Variable
+  bool _isGoogleLoading = false;
+  bool _isPasswordVisible = false;
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
 
   void _handleLogin() async {
+    if (_isLoading || _isGoogleLoading) return;
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    if (email.isEmpty || !email.contains('@') || password.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter your email and password.'),
+          backgroundColor: AppTheme.warning,
+        ),
+      );
+      return;
+    }
+
     setState(() => _isLoading = true);
     final authService = AuthService();
-    String? error = await authService.signIn(
-      email: _emailController.text.trim(),
-      password: _passwordController.text.trim(),
+    final String? error = await authService.signIn(
+      email: email,
+      password: password,
     );
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
     if (error == null) {
-      if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (context) => const MainLayout()));
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (context) => const MainLayout()),
+      );
     } else {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error), backgroundColor: Colors.red));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error), backgroundColor: AppTheme.danger),
+      );
+    }
+  }
+
+  Future<void> _handleGoogleLogin() async {
+    setState(() => _isGoogleLoading = true);
+    final error = await AuthService().signInWithGoogle();
+    if (!mounted) return;
+    setState(() => _isGoogleLoading = false);
+
+    if (error == null) {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (context) => const MainLayout()),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error), backgroundColor: AppTheme.danger),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white, 
-      body: SingleChildScrollView(
-        child: Column(
-          children: [
-            // 1. VISUAL: CURVED GRADIENT HEADER
-            Container(
-              height: 320,
-              width: double.infinity,
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft, end: Alignment.bottomRight,
-                  colors: [Color(0xFF00509D), Color(0xFF002040)], 
-                ),
-                borderRadius: BorderRadius.only(bottomLeft: Radius.circular(50)),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(30),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const SizedBox(height: 40),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(15)),
-                      child: const Icon(Icons.sports_handball, size: 50, color: Colors.white),
-                    ),
-                    const SizedBox(height: 20),
-                    const Text("Welcome\nBack!", style: TextStyle(fontSize: 40, fontWeight: FontWeight.bold, color: Colors.white, height: 1.1)),
-                    const SizedBox(height: 10),
-                    Text("Sign in to find your match.", style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 16)),
-                  ],
-                ),
-              ),
-            ),
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color titleColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final Color subColor = isDark ? Colors.white70 : const Color(0xFF475569);
 
-            // 2. FORM
-            Padding(
-              padding: const EdgeInsets.all(30),
+    return Scaffold(
+      body: LiquidGlassBackground(
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  TextField(
-                    controller: _emailController,
-                    style: const TextStyle(color: Colors.black), 
-                    decoration: InputDecoration(
-                      labelText: "Student Email",
-                      labelStyle: TextStyle(color: Colors.grey[600]), 
-                      prefixIcon: const Icon(Icons.email_outlined, color: Color(0xFF00509D)),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide(color: Colors.grey.shade200)),
-                      filled: true, fillColor: Colors.grey.shade50,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  
-                  // --- PASSWORD FIELD WITH TOGGLE ---
-                  TextField(
-                    controller: _passwordController,
-                    obscureText: !_isPasswordVisible, // Toggles based on state
-                    style: const TextStyle(color: Colors.black),
-                    decoration: InputDecoration(
-                      labelText: "Password",
-                      labelStyle: TextStyle(color: Colors.grey[600]),
-                      prefixIcon: const Icon(Icons.lock_outline, color: Color(0xFF00509D)),
-                      
-                      // Eye Icon Button
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          _isPasswordVisible ? Icons.visibility : Icons.visibility_off,
-                          color: Colors.grey,
-                        ),
-                        onPressed: () {
-                          setState(() {
-                            _isPasswordVisible = !_isPasswordVisible;
-                          });
-                        },
-                      ),
-                      
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide(color: Colors.grey.shade200)),
-                      filled: true, fillColor: Colors.grey.shade50,
-                    ),
-                  ),
-                  // ----------------------------------
-                  
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const ForgotPasswordScreen())),
-                      child: const Text("Forgot Password?", style: TextStyle(color: Colors.grey)),
-                    ),
-                  ),
-                  
-                  const SizedBox(height: 20),
-                  
-                  // 3. GRADIENT BUTTON
                   Container(
-                    width: double.infinity,
-                    height: 55,
+                    padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      gradient: const LinearGradient(colors: [Color(0xFF00509D), Color(0xFF0075E1)]), 
-                      borderRadius: BorderRadius.circular(15),
-                      boxShadow: [BoxShadow(color: const Color(0xFF00509D).withValues(alpha: 0.3), blurRadius: 10, offset: const Offset(0, 5))],
+                      gradient: AppTheme.accentGradient,
+                      borderRadius: BorderRadius.circular(18),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppTheme.primary.withValues(alpha: 0.25),
+                          blurRadius: 16,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
                     ),
-                    child: ElevatedButton(
-                      onPressed: _isLoading ? null : _handleLogin,
-                      style: ElevatedButton.styleFrom(backgroundColor: Colors.transparent, shadowColor: Colors.transparent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15))),
-                      child: _isLoading 
-                        ? const CircularProgressIndicator(color: Colors.white) 
-                        : const Text("Login", style: TextStyle(fontSize: 18, color: Colors.white, fontWeight: FontWeight.bold)),
+                    child: const Icon(
+                      Icons.sports_handball_rounded,
+                      size: 36,
+                      color: Colors.white,
                     ),
                   ),
-                  
-                  const SizedBox(height: 30),
+                  const SizedBox(height: 22),
+                  Text(
+                    'Welcome Back',
+                    style: TextStyle(
+                      fontSize: 34,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.8,
+                      color: titleColor,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Sign in to find your next match.',
+                    style: TextStyle(fontSize: 15, color: subColor),
+                  ),
+                  const SizedBox(height: 28),
+                  LiquidGlassCard(
+                    borderRadius: 28,
+                    padding: const EdgeInsets.all(22),
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: _emailController,
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'Email',
+                            prefixIcon: Icon(Icons.email_outlined),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _passwordController,
+                          obscureText: !_isPasswordVisible,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _handleLogin(),
+                          decoration: InputDecoration(
+                            labelText: 'Password',
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            suffixIcon: IconButton(
+                              tooltip: _isPasswordVisible
+                                  ? 'Hide password'
+                                  : 'Show password',
+                              icon: Icon(
+                                _isPasswordVisible
+                                    ? Icons.visibility_rounded
+                                    : Icons.visibility_off_rounded,
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _isPasswordVisible = !_isPasswordVisible;
+                                });
+                              },
+                            ),
+                          ),
+                        ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => const ForgotPasswordScreen(),
+                              ),
+                            ),
+                            child: Text(
+                              'Forgot Password?',
+                              style: TextStyle(
+                                color: subColor,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        LiquidGlassButton(
+                          label: 'Sign In',
+                          isLoading: _isLoading,
+                          onPressed: _isGoogleLoading ? null : _handleLogin,
+                        ),
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Divider(
+                                color: Colors.grey.withValues(alpha: 0.3),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              child: Text(
+                                'or',
+                                style: TextStyle(color: subColor, fontSize: 12),
+                              ),
+                            ),
+                            Expanded(
+                              child: Divider(
+                                color: Colors.grey.withValues(alpha: 0.3),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 50,
+                          child: OutlinedButton.icon(
+                            onPressed: (_isLoading || _isGoogleLoading)
+                                ? null
+                                : _handleGoogleLogin,
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(
+                                color: isDark
+                                    ? Colors.white24
+                                    : Colors.grey.shade300,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                            icon: _isGoogleLoading
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.g_mobiledata_rounded, size: 28),
+                            label: Text(
+                              'Continue with Google',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: titleColor,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 24),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Text("New here? ", style: TextStyle(color: Colors.black)), 
-                      GestureDetector(
-                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const RegisterScreen())),
-                        child: const Text("Create Account", style: TextStyle(color: Color(0xFF00509D), fontWeight: FontWeight.bold)),
-                      )
+                      Text('New here? ', style: TextStyle(color: subColor)),
+                      TextButton(
+                        onPressed: (_isLoading || _isGoogleLoading)
+                            ? null
+                            : () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) =>
+                                        const RegisterScreen(),
+                                  ),
+                                ),
+                        child: Text(
+                          'Create Account',
+                          style: TextStyle(
+                            color: isDark
+                                ? AppTheme.primaryDarkMode
+                                : AppTheme.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                     ],
-                  )
+                  ),
                 ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

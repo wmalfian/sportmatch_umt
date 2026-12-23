@@ -22,7 +22,10 @@ exports.sendMatchNotificationPush = onDocumentCreated(
       .doc(recipientId)
       .get();
 
-    const fcmToken = userDoc.data()?.fcmToken;
+    const userData = userDoc.data();
+    if (userData?.pushEnabled === false) return;
+
+    const fcmToken = userData?.fcmToken;
     if (!fcmToken) return;
 
     const senderName = data.senderName || 'Someone';
@@ -39,6 +42,19 @@ exports.sendMatchNotificationPush = onDocumentCreated(
         matchId: data.matchId || '',
         type: data.type || 'general',
       },
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: 'sportmatch_alerts',
+        },
+      },
+      apns: {
+        payload: {
+          aps: {
+            sound: 'default',
+          },
+        },
+      },
     });
   }
 );
@@ -52,6 +68,9 @@ exports.sendMatchChatPush = onDocumentCreated(
   async (event) => {
     const message = event.data?.data();
     if (!message) return;
+
+    // Host Q&A questions create a notification doc handled by sendMatchNotificationPush.
+    if (message.isQuestion === true) return;
 
     const matchId = event.params.matchId;
     const senderId = message.senderId;
@@ -78,6 +97,14 @@ exports.sendMatchChatPush = onDocumentCreated(
     );
 
     const tokens = userDocs
+      .filter((doc) => {
+        const data = doc.data();
+        if (!data || data.pushEnabled === false) return false;
+        const blocked = Array.isArray(data.blockedUserIds)
+          ? data.blockedUserIds
+          : [];
+        return !blocked.includes(senderId);
+      })
       .map((doc) => doc.data()?.fcmToken)
       .filter((t) => typeof t === 'string' && t.length > 0);
 
@@ -92,6 +119,19 @@ exports.sendMatchChatPush = onDocumentCreated(
       data: {
         matchId,
         type: 'chat',
+      },
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: 'sportmatch_alerts',
+        },
+      },
+      apns: {
+        payload: {
+          aps: {
+            sound: 'default',
+          },
+        },
       },
     });
   }

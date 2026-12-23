@@ -9,71 +9,148 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    // Users: authenticated users can read profiles; only the owner can create/update/delete their own profile.
-    // Once a user's gender is set, it cannot be changed.
-    match /users/{userId} {
-      allow read: if isSignedIn();
-      allow create, delete: if isOwner(userId);
-      allow update: if isOwner(userId) && (
-        !('gender' in resource.data) ||
-        resource.data.gender == '' ||
-        request.resource.data.gender == resource.data.gender
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isNotBanned() {
+      return isSignedIn() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isBanned', false) != true
       );
     }
 
-    // Matches: authenticated users can read/create; host can update/delete;
-    // non-host players can only update currentPlayers, joinedUserIds, and waitlistUserIds.
+    // Admins: only the admin user can check their own admin document.
+    match /admins/{adminId} {
+      allow read: if isOwner(adminId);
+      allow write: if false;
+    }
+
+    // Users: authenticated users can read profiles; only the owner (without altering ban status)
+    // or an admin can update; once a user's gender is set, it cannot be changed.
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isOwner(userId);
+      allow delete: if isOwner(userId) && resource.data.get('isBanned', false) != true;
+      allow update: if isAdmin() || (
+        isOwner(userId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isBanned', 'banReason']) &&
+        (
+          !('gender' in resource.data) ||
+          resource.data.gender == '' ||
+          request.resource.data.gender == resource.data.gender
+        )
+      );
+    }
+
+    // Matches: non-banned authenticated users can create/update; host or admin can delete.
     match /matches/{matchId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn()
+      allow create: if isNotBanned()
         && request.resource.data.hostId == request.auth.uid
-        && request.resource.data.currentPlayers <= request.resource.data.totalSlots;
-      allow update: if isSignedIn() && (
+        && request.resource.data.totalSlots >= 1
+        && request.resource.data.currentPlayers >= 1
+        && request.resource.data.currentPlayers <= request.resource.data.totalSlots
+        && request.auth.uid in request.resource.data.joinedUserIds;
+      allow update: if isNotBanned() && (
         (
           resource.data.hostId == request.auth.uid &&
+          request.resource.data.totalSlots >= 1 &&
+          request.resource.data.currentPlayers >= request.resource.data.joinedUserIds.size() &&
           request.resource.data.currentPlayers <= request.resource.data.totalSlots
         ) ||
         (
           request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['currentPlayers', 'joinedUserIds', 'waitlistUserIds', 'playerStatuses']) &&
-          request.resource.data.currentPlayers >= 0 &&
+          request.resource.data.currentPlayers >= request.resource.data.joinedUserIds.size() &&
           request.resource.data.currentPlayers <= resource.data.totalSlots &&
-          request.resource.data.joinedUserIds.size() == request.resource.data.currentPlayers
+          request.resource.data.joinedUserIds.toSet().difference(resource.data.joinedUserIds.toSet()).hasOnly([request.auth.uid]) &&
+          resource.data.joinedUserIds.toSet().difference(request.resource.data.joinedUserIds.toSet()).hasOnly([request.auth.uid]) &&
+          request.resource.data.get('waitlistUserIds', []).toSet().difference(resource.data.get('waitlistUserIds', []).toSet()).hasOnly([request.auth.uid]) &&
+          resource.data.get('waitlistUserIds', []).toSet().difference(request.resource.data.get('waitlistUserIds', []).toSet()).hasOnly([request.auth.uid]) &&
+          (request.resource.data.currentPlayers - resource.data.currentPlayers) ==
+            (request.resource.data.joinedUserIds.size() - resource.data.joinedUserIds.size()) &&
+          (
+            !(request.auth.uid in request.resource.data.joinedUserIds) ||
+            (request.auth.uid in resource.data.joinedUserIds) ||
+            resource.data.get('allowedGender', 'All') == 'All' ||
+            (
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              (
+                (resource.data.get('allowedGender', 'All') == 'Male Only' &&
+                  get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('gender', '') == 'Male') ||
+                (resource.data.get('allowedGender', 'All') == 'Female Only' &&
+                  get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('gender', '') == 'Female')
+              )
+            )
+          )
         )
       );
-      allow delete: if isSignedIn() && resource.data.hostId == request.auth.uid;
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.hostId == request.auth.uid);
 
       // In-match group chat messages
       match /messages/{messageId} {
         allow read: if isSignedIn();
-        allow create: if isSignedIn()
+        allow create: if isNotBanned()
           && request.resource.data.senderId == request.auth.uid;
         allow update: if false;
-        allow delete: if isSignedIn()
-          && get(/databases/$(database)/documents/matches/$(matchId)).data.hostId == request.auth.uid;
+        allow delete: if isAdmin() || (
+          isSignedIn()
+          && get(/databases/$(database)/documents/matches/$(matchId)).data.hostId == request.auth.uid
+        );
       }
     }
 
-    // Notifications: only recipient can read/update (mark as read); signed-in users can create.
+    // Notifications: only recipient can read/mark read; non-banned users can create.
     match /notifications/{notificationId} {
-      allow read, update: if isSignedIn() && resource.data.recipientId == request.auth.uid;
-      allow create: if isSignedIn();
+      allow read: if isSignedIn() && resource.data.recipientId == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.recipientId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']);
+      allow create: if isAdmin() || (
+        isNotBanned() &&
+        request.resource.data.recipientId is string &&
+        request.resource.data.recipientId.size() > 0 &&
+        request.resource.data.recipientId != request.auth.uid &&
+        request.resource.data.get('isSystem', false) != true &&
+        request.resource.data.get('type', '') != 'admin_notice' &&
+        (
+          !('senderId' in request.resource.data) ||
+          request.resource.data.senderId == request.auth.uid
+        )
+      );
       allow delete: if isSignedIn() && resource.data.recipientId == request.auth.uid;
     }
 
-    // Moderation reports: signed-in users can create reports under their own reporterId.
+    // Moderation reports: non-banned users can create open reports; admins can read and resolve.
     match /reports/{reportId} {
-      allow create: if isSignedIn()
-        && request.resource.data.reporterId == request.auth.uid;
-      allow read, update, delete: if false;
+      allow create: if isNotBanned()
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.status == 'open';
+      allow read, update: if isAdmin();
+      allow delete: if false;
     }
 
-    // Post-match kudos: signed-in users can read counts and give 1 kudos per match/teammate.
+    // User feedback & bug reports: non-banned users can create open feedback and read their own;
+    // admins can read and update status.
+    match /feedback/{feedbackId} {
+      allow create: if isNotBanned()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'open';
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Post-match kudos: signed-in users can read counts; non-banned users can give 1 kudos per match/teammate.
     match /kudos/{kudosId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn()
+      allow create: if isNotBanned()
         && request.resource.data.giverId == request.auth.uid
-        && request.resource.data.targetUserId != request.auth.uid;
+        && request.resource.data.targetUserId != request.auth.uid
+        && kudosId == request.resource.data.matchId + '_' + request.auth.uid + '_' + request.resource.data.targetUserId;
       allow update, delete: if false;
     }
   }

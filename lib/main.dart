@@ -1,23 +1,25 @@
-// File: lib/main.dart
 import 'dart:async';
-import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'splash_screen.dart';
-import 'services/push_notification_service.dart';
-import 'services/reminder_service.dart';
-import 'theme/app_theme.dart';
+import 'package:sportmatch_umt/app/app.dart';
+import 'package:sportmatch_umt/core/routing/fancy_route.dart';
+import 'package:sportmatch_umt/core/services/push_notification_service.dart';
+import 'package:sportmatch_umt/core/services/reminder_service.dart';
+import 'package:sportmatch_umt/core/theme/app_theme.dart';
+import 'package:sportmatch_umt/features/matches/screens/match_details_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // Friendly fallback UI if any widget throws during build in release mode.
   ErrorWidget.builder = (FlutterErrorDetails details) {
+    final bool isDark =
+        SportMatchApp.themeNotifier.value == ThemeMode.dark;
     return Material(
-      color: AppTheme.lightBg,
+      color: isDark ? AppTheme.darkBg : AppTheme.lightBg,
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -30,9 +32,13 @@ void main() async {
                 color: AppTheme.danger,
               ),
               const SizedBox(height: 12),
-              const Text(
+              Text(
                 'Something went wrong',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? Colors.white : AppTheme.lightText,
+                ),
               ),
               const SizedBox(height: 6),
               Text(
@@ -62,9 +68,20 @@ void main() async {
       };
     }
 
-    // Initialize FCM & local reminders in background so startup never blocks.
-    unawaited(PushNotificationService.initialize());
-    unawaited(ReminderService.initialize());
+    // Initialize FCM then local reminders sequentially in background so
+    // startup never blocks and OS permission prompts do not overlap.
+    unawaited(
+      PushNotificationService.initialize(
+        navigatorKey: SportMatchApp.navigatorKey,
+        buildMatchDetailsRoute: (match) =>
+            FancyRoute(page: MatchDetailsScreen(match: match)),
+      ).then((_) {
+        return ReminderService.initialize(
+          onNotificationTap: PushNotificationService.queueOrOpenMatch,
+          requestPermission: true,
+        );
+      }),
+    );
   } catch (e) {
     debugPrint('Firebase init error: $e');
   }
@@ -90,45 +107,4 @@ void main() async {
   }
 
   runApp(const SportMatchApp());
-}
-
-class SportMatchApp extends StatelessWidget {
-  const SportMatchApp({super.key});
-
-  static final ValueNotifier<ThemeMode> themeNotifier =
-      ValueNotifier(ThemeMode.light);
-
-  static FirebaseAnalyticsObserver? _analyticsObserver() {
-    try {
-      if (Firebase.apps.isEmpty) return null;
-      return FirebaseAnalyticsObserver(analytics: FirebaseAnalytics.instance);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final observer = _analyticsObserver();
-
-    return ValueListenableBuilder<ThemeMode>(
-      valueListenable: themeNotifier,
-      builder: (context, mode, child) {
-        return GestureDetector(
-          onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
-          child: MaterialApp(
-            title: 'SportMatch',
-            debugShowCheckedModeBanner: false,
-            navigatorObservers: [
-              ?observer,
-            ],
-            theme: AppTheme.lightTheme,
-            darkTheme: AppTheme.darkTheme,
-            themeMode: mode,
-            home: const SplashScreen(),
-          ),
-        );
-      },
-    );
-  }
 }

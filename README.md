@@ -6,7 +6,7 @@ An open **Malaysia-wide** sports matchmaking app built with **Flutter** and **Fi
 
 ## Key Features
 
-- **Liquid Glass UI (Light & Dark Mode)**: Custom frosted glass design system (`lib/theme/app_theme.dart`, `lib/widgets/liquid_glass.dart`) with smooth radial-gradient ambient backgrounds and a floating navigation dock.
+- **Liquid Glass UI (Light & Dark Mode)**: Custom frosted glass design system (`lib/core/theme/app_theme.dart`, `lib/core/widgets/liquid_glass.dart`) with smooth radial-gradient ambient backgrounds and a floating navigation dock.
 - **Discovery, Map View & Distance**:
   - Search by title/sport/venue, filter by **Anytime / Today / Tomorrow**, hide full games, and sort by **Newest**, **Oldest**, **Soonest**, **Latest**, or **Open Slots**.
   - Toggle between **List View** and **Map View** to browse pinned matches near you with live distance badges (`350 m`, `1.4 km`).
@@ -20,8 +20,32 @@ An open **Malaysia-wide** sports matchmaking app built with **Flutter** and **Fi
   - **Waitlist** notifications when a full match gets an open slot.
   - **1-Hour Local Match Reminders** (`flutter_local_notifications`, works on Firebase Spark plan).
   - **Google Sign-In**, **Email Verification**, **Report Match/User**, **Block User**, **Privacy & Terms**, and **In-App Account Deletion**.
-- **Spark-Plan Friendly Avatars**: Compresses profile photos and stores them as compact Base64 data URIs directly in Firestore (`lib/widgets/user_avatar.dart`).
+- **Spark-Plan Friendly Avatars**: Compresses profile photos and stores them as compact Base64 data URIs directly in Firestore (`lib/core/widgets/user_avatar.dart`).
 - **Observability & CI**: Firebase Crashlytics, Firebase Analytics, offline connectivity banner (`connectivity_plus`), and GitHub Actions CI (`.github/workflows/flutter.yml`).
+
+---
+
+## Project Architecture
+
+```text
+lib/
+├── main.dart                     # Bootstrap: Firebase, Crashlytics, FCM & local reminders
+├── app/                          # App shell, global MaterialApp, and MainLayout navigation dock
+├── core/                         # Feature-agnostic foundation (no upward feature imports)
+│   ├── config/                   # AppConfig and Malaysia venue presets
+│   ├── models/                   # Shared domain models (MatchModel)
+│   ├── routing/                  # Custom route transitions (FancyRoute)
+│   ├── services/                 # Preferences, FCM, local reminders, and profile cache
+│   ├── theme/                    # Design tokens & light/dark ThemeData
+│   ├── utils/                    # Distance, date, URL, asset, and SnackBar helpers
+│   └── widgets/                  # Reusable Liquid Glass, avatar, banner, and picker widgets
+└── features/                     # Feature-first modules
+    ├── auth/                     # Splash, onboarding, login, register, reset password, AuthService
+    ├── discovery/                # Home feed, map browse, and QR invite scanner
+    ├── matches/                  # Host/edit match, location picker, details, My Games, MatchService, MatchCard
+    ├── notifications/            # In-app notification center
+    └── profile/                  # Profile, edit profile, settings, blocked users, feedback, legal
+```
 
 ---
 

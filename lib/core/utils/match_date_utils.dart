@@ -51,10 +51,11 @@ class MatchDateUtils {
       if (month == null) return null;
 
       int year = now.year;
-      // Handle year-end rollover in both directions (Dec->Jan and Jan->Dec).
-      if (month < now.month && (now.month - month) > 6) {
+      // Handle year-end rollover across the Nov-Feb boundary without pushing
+      // mid-year legacy undated matches into next year.
+      if (now.month >= 11 && month <= 2) {
         year++;
-      } else if (month > now.month && (month - now.month) > 6) {
+      } else if (now.month <= 2 && month >= 11) {
         year--;
       }
 

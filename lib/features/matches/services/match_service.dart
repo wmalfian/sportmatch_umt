@@ -359,7 +359,7 @@ class MatchService {
       throw Exception('Only the host can edit this match.');
     }
 
-    final int updatedPlayerCount = currentPlayers ?? existingMatch.currentPlayers;
+    final int requestedPlayers = currentPlayers ?? existingMatch.currentPlayers;
 
     String hostName = existingMatch.hostName;
     String hostPhoto = existingMatch.hostPhotoUrl;
@@ -380,29 +380,58 @@ class MatchService {
       }
     } catch (_) {}
 
-    await _firestore.collection('matches').doc(existingMatch.id).update({
-      'sport': sport,
-      'title': title,
-      'time': time,
-      'matchDateTime': Timestamp.fromDate(matchDateTime),
-      'venue': venue,
-      'address': address,
-      'latitude': latitude,
-      'longitude': longitude,
-      'totalSlots': totalSlots,
-      if (currentPlayers != null) 'currentPlayers': updatedPlayerCount,
-      'notes': notes,
-      'skillLevel': skillLevel,
-      'environment': environment,
-      'allowedGender': allowedGender,
-      'durationMinutes': durationMinutes,
-      'feePerPlayer': feePerPlayer,
-      'isPrivate': isPrivate,
-      if (hostName.isNotEmpty) 'hostName': hostName,
-      'hostPhotoUrl': hostPhoto,
+    final matchRef = _firestore.collection('matches').doc(existingMatch.id);
+    List<String> liveJoined = List<String>.from(existingMatch.joinedUserIds);
+    int finalPlayerCount = requestedPlayers;
+    int finalTotalSlots = totalSlots;
+
+    await _firestore.runTransaction((transaction) async {
+      final snap = await transaction.get(matchRef);
+      if (!snap.exists) {
+        throw Exception('Match no longer exists.');
+      }
+      final data = snap.data()!;
+      if (data['hostId'] != currentUserId) {
+        throw Exception('Only the host can edit this match.');
+      }
+      liveJoined = List<String>.from(data['joinedUserIds'] ?? const []);
+      final int liveCurrentPlayers =
+          (data['currentPlayers'] as num?)?.toInt() ?? liveJoined.length;
+
+      finalPlayerCount = currentPlayers != null
+          ? requestedPlayers
+          : liveCurrentPlayers;
+      if (finalPlayerCount < liveJoined.length) {
+        finalPlayerCount = liveJoined.length;
+      }
+      if (finalTotalSlots < finalPlayerCount) {
+        finalTotalSlots = finalPlayerCount;
+      }
+
+      transaction.update(matchRef, {
+        'sport': sport,
+        'title': title,
+        'time': time,
+        'matchDateTime': Timestamp.fromDate(matchDateTime),
+        'venue': venue,
+        'address': address,
+        'latitude': latitude,
+        'longitude': longitude,
+        'totalSlots': finalTotalSlots,
+        'currentPlayers': finalPlayerCount,
+        'notes': notes,
+        'skillLevel': skillLevel,
+        'environment': environment,
+        'allowedGender': allowedGender,
+        'durationMinutes': durationMinutes,
+        'feePerPlayer': feePerPlayer,
+        'isPrivate': isPrivate,
+        if (hostName.isNotEmpty) 'hostName': hostName,
+        'hostPhotoUrl': hostPhoto,
+      });
     });
 
-    final playersToNotify = List<String>.from(existingMatch.joinedUserIds)
+    final playersToNotify = List<String>.from(liveJoined)
       ..remove(currentUserId);
     final String notifyName = hostName.isNotEmpty ? hostName : 'Host';
     for (final playerId in playersToNotify) {
@@ -427,8 +456,9 @@ class MatchService {
       latitude: latitude,
       longitude: longitude,
       clearCoordinates: latitude == null || longitude == null,
-      totalSlots: totalSlots,
-      currentPlayers: updatedPlayerCount,
+      totalSlots: finalTotalSlots,
+      currentPlayers: finalPlayerCount,
+      joinedUserIds: liveJoined,
       notes: notes,
       hostName: hostName,
       hostPhotoUrl: hostPhoto,
@@ -512,7 +542,7 @@ class MatchService {
     updatedStatuses[currentUserId] = status;
 
     await _firestore.collection('matches').doc(match.id).update({
-      'playerStatuses': updatedStatuses,
+      'playerStatuses.$currentUserId': status,
     });
 
     if (status == 'on_the_way' || status == 'late') {

@@ -41,6 +41,7 @@ class _MainLayoutState extends State<MainLayout> with RouteAware {
   final List<int> _tabHistory = [];
   int _selectedIndex = _pageHome;
   int _lastNavVisiblePage = _pageHome;
+  int _animationToken = 0;
   bool _isAnimatingPage = false;
   bool _isConfirmingExit = false;
 
@@ -165,6 +166,7 @@ class _MainLayoutState extends State<MainLayout> with RouteAware {
     if (previous != _pageHost && previous != _pageScan) {
       _lastNavVisiblePage = previous;
     }
+    final int token = ++_animationToken;
     _isAnimatingPage = true;
     setState(() => _selectedIndex = index);
     await _pageController.animateToPage(
@@ -172,7 +174,9 @@ class _MainLayoutState extends State<MainLayout> with RouteAware {
       duration: const Duration(milliseconds: 280),
       curve: Curves.easeOutCubic,
     );
-    _isAnimatingPage = false;
+    if (_animationToken == token) {
+      _isAnimatingPage = false;
+    }
   }
 
   void _onPageChanged(int index) {
@@ -274,7 +278,10 @@ class _MainLayoutState extends State<MainLayout> with RouteAware {
       ),
       HostMatchScreen(
         isEmbedded: true,
-        onMatchCreated: () => _goToPage(_pageUpcoming),
+        onMatchCreated: () {
+          _tabHistory.removeWhere((p) => p == _pageHost);
+          _goToPage(_pageUpcoming, recordHistory: false);
+        },
         onClose: () => _goToPage(_lastNavVisiblePage),
       ),
       QrScannerScreen(

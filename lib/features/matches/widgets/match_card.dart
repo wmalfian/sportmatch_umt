@@ -391,21 +391,27 @@ class _MatchHostRowState extends State<_MatchHostRow> {
 
   void _resolveHost() {
     final cached = UserProfileCache.getCached(widget.hostId);
+
+    // Prefer fresh host metadata carried by the match stream over stale cache.
+    if (widget.initialName.isNotEmpty) {
+      _name = widget.initialName;
+      _photoUrl = widget.initialPhotoUrl;
+      if (cached == null ||
+          cached.name != widget.initialName ||
+          cached.photoUrl != widget.initialPhotoUrl) {
+        UserProfileCache.update(
+          widget.hostId,
+          name: widget.initialName,
+          photoUrl: widget.initialPhotoUrl,
+        );
+      }
+      return;
+    }
+
     if (cached != null) {
       _name = cached.name;
       _photoUrl = cached.photoUrl;
       if (!cached.isExpired()) return;
-    }
-
-    if (widget.initialName.isNotEmpty && cached == null) {
-      _name = widget.initialName;
-      _photoUrl = widget.initialPhotoUrl;
-      UserProfileCache.update(
-        widget.hostId,
-        name: widget.initialName,
-        photoUrl: widget.initialPhotoUrl,
-      );
-      return;
     }
 
     UserProfileCache.fetch(

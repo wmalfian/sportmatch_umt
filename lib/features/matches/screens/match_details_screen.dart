@@ -93,14 +93,19 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen>
         .collection('users')
         .doc(_currentUserId)
         .snapshots()
-        .listen((doc) {
-      if (!mounted || !doc.exists) return;
-      final rawBlocked = doc.data()?['blockedUserIds'];
-      final ids = rawBlocked is List
-          ? rawBlocked.map((e) => e.toString()).toList()
-          : const <String>[];
-      setState(() => _blockedUserIds = ids);
-    });
+        .listen(
+      (doc) {
+        if (!mounted || !doc.exists) return;
+        final rawBlocked = doc.data()?['blockedUserIds'];
+        final ids = rawBlocked is List
+            ? rawBlocked.map((e) => e.toString()).toList()
+            : const <String>[];
+        setState(() => _blockedUserIds = ids);
+      },
+      onError: (Object e) {
+        debugPrint('Blocked users stream error: $e');
+      },
+    );
   }
 
   Future<void> _loadGivenKudos() async {

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sportmatch_umt/app/app.dart';
 import 'package:sportmatch_umt/core/routing/fancy_route.dart';
+import 'package:sportmatch_umt/core/services/deep_link_service.dart';
 import 'package:sportmatch_umt/core/services/push_notification_service.dart';
 import 'package:sportmatch_umt/core/services/reminder_service.dart';
 import 'package:sportmatch_umt/core/theme/app_theme.dart';
@@ -70,6 +71,11 @@ void main() async {
 
     // Initialize FCM then local reminders sequentially in background so
     // startup never blocks and OS permission prompts do not overlap.
+    unawaited(
+      DeepLinkService.initialize(
+        onMatchLink: PushNotificationService.queueOrOpenMatch,
+      ),
+    );
     unawaited(
       PushNotificationService.initialize(
         navigatorKey: SportMatchApp.navigatorKey,

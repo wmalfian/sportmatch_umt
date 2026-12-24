@@ -202,12 +202,18 @@ class AuthService {
   // 6. DELETE ACCOUNT (Play Store / App Store Compliance)
   Future<String?> deleteAccount() async {
     try {
-      final user = _auth.currentUser;
+      var user = _auth.currentUser;
+      if (user == null) return 'Not signed in.';
+
+      try {
+        await user.reload();
+        user = _auth.currentUser;
+      } catch (_) {}
       if (user == null) return 'Not signed in.';
 
       final lastSignIn = user.metadata.lastSignInTime;
       if (lastSignIn != null &&
-          DateTime.now().difference(lastSignIn).inMinutes >= 5) {
+          DateTime.now().difference(lastSignIn).inMinutes >= 4) {
         return 'For security, please log out and log back in before deleting your account.';
       }
 

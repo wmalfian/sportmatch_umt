@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sportmatch_umt/core/services/deep_link_service.dart';
 import 'package:sportmatch_umt/core/services/reminder_service.dart';
 import 'package:sportmatch_umt/core/utils/distance_utils.dart';
 import 'package:sportmatch_umt/core/utils/match_date_utils.dart';
@@ -41,6 +42,10 @@ void main() {
       final parsed =
           MatchDateUtils.parseMatchDate('January 5, 6:00 PM', referenceNow: decNow);
       expect(parsed, DateTime(2027, 1, 5, 18, 0));
+
+      final marchLegacy =
+          MatchDateUtils.parseMatchDate('March 10, 6:00 PM', referenceNow: decNow);
+      expect(marchLegacy, DateTime(2026, 3, 10, 18, 0));
     });
 
     test('returns null for empty or malformed strings', () {
@@ -127,6 +132,27 @@ void main() {
           DateTime(2026, 12, 22, 15, 3),
           now: now,
         ),
+        isNull,
+      );
+    });
+  });
+
+  group('DeepLinkService.parseMatchIdFromUri', () {
+    test('extracts match ID from valid sportmatch deep links', () {
+      expect(
+        DeepLinkService.parseMatchIdFromUri('sportmatch://match/abc123'),
+        'abc123',
+      );
+      expect(
+        DeepLinkService.parseMatchIdFromUri('  sportmatch://match/xyz_99  '),
+        'xyz_99',
+      );
+      expect(
+        DeepLinkService.parseMatchIdFromUri('https://example.com/match/abc123'),
+        isNull,
+      );
+      expect(
+        DeepLinkService.parseMatchIdFromUri('sportmatch://match/'),
         isNull,
       );
     });

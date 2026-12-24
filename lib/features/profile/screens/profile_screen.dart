@@ -26,6 +26,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       FirebaseAuth.instance.currentUser?.uid ?? '';
   late Stream<DocumentSnapshot>? _userStream = _createUserStream();
   late Stream<QuerySnapshot>? _myMatchesStream = _createMyMatchesStream();
+  late final Stream<QuerySnapshot>? _kudosStream = _createKudosStream();
   bool _migratedLegacyBio = false;
 
   Stream<DocumentSnapshot>? _createUserStream() {
@@ -41,6 +42,14 @@ class _ProfileScreenState extends State<ProfileScreen>
     return FirebaseFirestore.instance
         .collection('matches')
         .where('joinedUserIds', arrayContains: _currentUserId)
+        .snapshots();
+  }
+
+  Stream<QuerySnapshot>? _createKudosStream() {
+    if (_currentUserId.isEmpty) return null;
+    return FirebaseFirestore.instance
+        .collection('kudos')
+        .where('targetUserId', isEqualTo: _currentUserId)
         .snapshots();
   }
 
@@ -444,13 +453,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                             const SizedBox(width: 10),
                             Expanded(
                               child: StreamBuilder<QuerySnapshot>(
-                                stream: FirebaseFirestore.instance
-                                    .collection('kudos')
-                                    .where(
-                                      'targetUserId',
-                                      isEqualTo: _currentUserId,
-                                    )
-                                    .snapshots(),
+                                stream: _kudosStream,
                                 builder: (context, kudosSnap) {
                                   final kudosCount = kudosSnap.hasError
                                       ? '-'

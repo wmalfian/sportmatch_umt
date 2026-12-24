@@ -232,6 +232,8 @@ class _HomeScreenState extends State<HomeScreen>
     _searchDebounce?.cancel();
     _searchQueryNotifier.dispose();
     _searchController.dispose();
+    _mapController?.dispose();
+    _mapController = null;
     super.dispose();
   }
 
@@ -496,6 +498,10 @@ class _HomeScreenState extends State<HomeScreen>
                     ),
                     onPressed: () {
                       setState(() {
+                        if (_showMapView) {
+                          _mapController?.dispose();
+                          _mapController = null;
+                        }
                         _showMapView = !_showMapView;
                         _selectedMapMatch = null;
                       });
@@ -1075,10 +1081,11 @@ class _HomeScreenState extends State<HomeScreen>
                             !freeOnly || match.feePerPlayer <= 0;
 
                         bool matchesEligible = true;
-                        if (eligibleOnly &&
-                            _userGender != null &&
-                            _userGender!.isNotEmpty) {
-                          if (match.allowedGender == 'Male Only') {
+                        if (eligibleOnly) {
+                          if (_userGender == null || _userGender!.isEmpty) {
+                            matchesEligible = match.allowedGender == 'Any' ||
+                                match.allowedGender == 'All';
+                          } else if (match.allowedGender == 'Male Only') {
                             matchesEligible = _userGender == 'Male';
                           } else if (match.allowedGender == 'Female Only') {
                             matchesEligible = _userGender == 'Female';
@@ -1227,6 +1234,12 @@ class _HomeScreenState extends State<HomeScreen>
       );
     }).toSet();
 
+    final MatchModel? activeSelectedMatch = _selectedMapMatch == null
+        ? null
+        : matches
+            .cast<MatchModel?>()
+            .firstWhere((m) => m?.id == _selectedMapMatch!.id, orElse: () => null);
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 110),
       child: Column(
@@ -1313,12 +1326,12 @@ class _HomeScreenState extends State<HomeScreen>
               ),
             ),
           ),
-          if (_selectedMapMatch != null) ...[
+          if (activeSelectedMatch != null) ...[
             const SizedBox(height: 12),
             MatchCard(
-              match: _selectedMapMatch!,
+              match: activeSelectedMatch,
               heroScope: 'home_map',
-              distanceLabel: _distanceLabelFor(_selectedMapMatch!),
+              distanceLabel: _distanceLabelFor(activeSelectedMatch),
             ),
           ],
         ],

@@ -64,6 +64,7 @@ class _HostMatchScreenState extends State<HostMatchScreen>
   int selectedDurationMinutes = 120;
   int selectedDateIndex = 0;
   bool isPrivate = false;
+  bool _userPickedDate = false;
 
   late TimeOfDay selectedTime;
   DateTime currentMonth = DateTime.now();
@@ -481,15 +482,16 @@ class _HostMatchScreenState extends State<HostMatchScreen>
     setState(() => _isLoading = true);
 
     final String userGender = await MatchService().getCurrentUserGender();
+    if (!mounted) return;
     if (userGender.isEmpty) {
-      if (mounted) setState(() => _isLoading = false);
+      setState(() => _isLoading = false);
       _showError('Please set your gender in Edit Profile before hosting a match.');
       return;
     }
     if ((selectedGenderRestriction == 'Male Only' && userGender != 'Male') ||
         (selectedGenderRestriction == 'Female Only' &&
             userGender != 'Female')) {
-      if (mounted) setState(() => _isLoading = false);
+      setState(() => _isLoading = false);
       _showError(
         'You can only host "$userGender Only" or "Any" gender matches.',
       );
@@ -644,6 +646,28 @@ class _HostMatchScreenState extends State<HostMatchScreen>
         isDark ? AppTheme.primaryDarkMode : AppTheme.primary;
 
     final DateTime now = DateTime.now();
+    final DateTime todayDate = DateTime(now.year, now.month, now.day);
+    final DateTime selectedDayDate = DateTime(
+      currentMonth.year,
+      currentMonth.month,
+      selectedDateIndex + 1,
+    );
+    if (!_isEditing && !_userPickedDate && selectedDayDate.isBefore(todayDate)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final defaultStart = DateTime.now().add(const Duration(hours: 1));
+        setState(() {
+          currentMonth = DateTime(
+            defaultStart.year,
+            defaultStart.month,
+            defaultStart.day,
+          );
+          selectedDateIndex = defaultStart.day - 1;
+          selectedTime = TimeOfDay.fromDateTime(defaultStart);
+        });
+      });
+    }
+
     final bool isCurrentMonth =
         currentMonth.year == now.year && currentMonth.month == now.month;
     final int startDay = isCurrentMonth ? now.day : 1;
@@ -759,6 +783,7 @@ class _HostMatchScreenState extends State<HostMatchScreen>
                                     );
                                     if (picked != null && mounted) {
                                       setState(() {
+                                        _userPickedDate = true;
                                         currentMonth = picked;
                                         selectedDateIndex = picked.day - 1;
                                       });
@@ -782,9 +807,10 @@ class _HostMatchScreenState extends State<HostMatchScreen>
                                 (dayNumber - 1) == selectedDateIndex;
 
                             return GestureDetector(
-                              onTap: () => setState(
-                                () => selectedDateIndex = dayNumber - 1,
-                              ),
+                              onTap: () => setState(() {
+                                _userPickedDate = true;
+                                selectedDateIndex = dayNumber - 1;
+                              }),
                               child: AnimatedContainer(
                                 duration: const Duration(milliseconds: 180),
                                 width: 58,
